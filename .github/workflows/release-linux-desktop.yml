@@ -1,0 +1,304 @@
+# The only release path for the community Debian desktop package. Manual
+# dispatch builds and verifies by default; signing and publication run only with
+# publish=true, the exact confirmation string, and the desktop-release
+# Environment. The publish job checks out no repository code and runs no pnpm,
+# Node, or repository script: only GitHub-owned actions, sha256sum, gpg, git,
+# and gh touch the signing key.
+#
+# A tag trigger is deliberately absent. Enable `push: tags: [linux-desktop-v*]`
+# only after desktop-release exists with required reviewers and a deployment
+# branch rule; see COMMUNITY-LINUX.md.
+name: Release Linux desktop
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version; must equal apps/desktop/package.json'
+        required: true
+        type: string
+      publish:
+        description: 'true signs and creates the GitHub Release; false only builds and verifies'
+        required: true
+        type: boolean
+        default: false
+      confirm:
+        description: 'Publish confirmation; must read: publish <version>'
+        required: false
+        type: string
+        default: ''
+      highlights:
+        description: 'Optional repository-relative path to release-note highlights'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-linux-desktop
+  cancel-in-progress: false
+
+env:
+  COMMUNITY_NODE_VERSION: '26.13.1'
+  DSH_TELEMETRY_DISABLED: '1'
+
+jobs:
+  build:
+    name: build and verify package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - name: Require the default branch
+        run: test "$GITHUB_REF" = "refs/heads/community/linux-desktop"
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: ${{ env.COMMUNITY_NODE_VERSION }}
+          cache: pnpm
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
+          df -h /
+      - name: Install packaged-smoke libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-0t64 libnotify4 libnss3 libxss1 libxtst6 xdg-utils \
+            libatspi2.0-0t64 libuuid1 libsecret-1-0 libasound2t64 libgbm1
+      - run: pnpm install --frozen-lockfile
+      - name: Upstream boundary
+        run: node scripts/verify-community-upstream.ts
+      - name: Third-party notices are current
+        run: pnpm run verify-third-party-notices
+      - name: Require the release version
+        id: meta
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version="$RELEASE_VERSION"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "::error::version must be a semantic version such as 0.2.3-alpha.2"
+            exit 1
+          fi
+          declared=$(node -p "require('./apps/desktop/package.json').version")
+          if [ "$declared" != "$version" ]; then
+            echo "::error::apps/desktop/package.json declares $declared, not $version"
+            exit 1
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'tag=linux-desktop-v%s\n' "$version" >> "$GITHUB_OUTPUT"
+          if printf '%s' "$version" | grep -q -- '-'; then
+            echo 'prerelease=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'prerelease=false' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Package
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: pnpm run package:desktop:linux:x64 --build-version "$RELEASE_VERSION"
+      - name: Collect release assets
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_HIGHLIGHTS: ${{ inputs.highlights }}
+        run: |
+          set -euo pipefail
+          args=(--version "$RELEASE_VERSION" --out "$RUNNER_TEMP/release")
+          if [ -n "$RELEASE_HIGHLIGHTS" ]; then
+            args+=(--highlights "$RELEASE_HIGHLIGHTS")
+          fi
+          pnpm exec tsx scripts/release-linux-desktop.ts prepare "${args[@]}"
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: linux-desktop-release-${{ steps.meta.outputs.version }}
+          path: ${{ runner.temp }}/release
+          retention-days: 30
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: linux-desktop-evidence-${{ steps.meta.outputs.version }}
+          path: |
+            apps/desktop/.desktop-build/packaging-runs/*/run.json
+            apps/desktop/.desktop-build/packaging-runs/*/result.json
+          retention-days: 30
+          if-no-files-found: error
+
+  verify:
+    name: re-verify downloaded assets
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: ${{ env.COMMUNITY_NODE_VERSION }}
+          cache: pnpm
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: linux-desktop-release-${{ needs.build.outputs.version }}
+          path: ${{ runner.temp }}/release
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Re-verify the downloaded suite
+        env:
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+        run: pnpm exec tsx scripts/release-linux-desktop.ts verify-suite --version "$RELEASE_VERSION" --dir "$RUNNER_TEMP/release"
+
+  publish:
+    name: sign and publish release
+    needs: [build, verify]
+    if: inputs.publish
+    environment: desktop-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - name: Require the confirmation string
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+        run: test "$CONFIRM" = "publish $RELEASE_VERSION"
+      - name: Download the release suite
+        uses: actions/download-artifact@v8.0.1
+        with:
+          name: linux-desktop-release-${{ needs.build.outputs.version }}
+          path: ${{ runner.temp }}/release
+      - name: Refuse to overwrite an existing tag or release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "::error::release $RELEASE_TAG already exists; refusing to overwrite it"
+            exit 1
+          fi
+          if git ls-remote --tags "https://github.com/$REPOSITORY" "refs/tags/$RELEASE_TAG" | grep -q .; then
+            echo "::error::tag $RELEASE_TAG already exists; refusing to reuse or move it"
+            exit 1
+          fi
+      - name: Verify checksums independently
+        working-directory: ${{ runner.temp }}/release
+        run: sha256sum -c SHA256SUMS
+      - name: Import the signing key
+        id: key
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.DESKTOP_GPG_PRIVATE_KEY }}
+          GPG_FINGERPRINT: ${{ secrets.DESKTOP_GPG_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [ -z "${GPG_PRIVATE_KEY:-}" ] || [ -z "${GPG_FINGERPRINT:-}" ]; then
+            echo "::error::publish requires DESKTOP_GPG_PRIVATE_KEY and DESKTOP_GPG_FINGERPRINT; no signature was produced"
+            exit 1
+          fi
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          install -d -m 700 "$GNUPGHOME"
+          printf '%s' "$GPG_PRIVATE_KEY" > "$RUNNER_TEMP/key.asc"
+          if ! grep -q 'BEGIN PGP PRIVATE KEY BLOCK' "$RUNNER_TEMP/key.asc"; then
+            if ! base64 --decode "$RUNNER_TEMP/key.asc" > "$RUNNER_TEMP/key.decoded" 2>/dev/null; then
+              echo "::error::DESKTOP_GPG_PRIVATE_KEY is neither ASCII-armored nor base64"
+              exit 1
+            fi
+            mv "$RUNNER_TEMP/key.decoded" "$RUNNER_TEMP/key.asc"
+          fi
+          gpg --batch --quiet --import "$RUNNER_TEMP/key.asc" 2>/dev/null
+          actual=$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr:/{print $10; exit}')
+          if [ "${actual^^}" != "${GPG_FINGERPRINT^^}" ]; then
+            echo "::error::imported key ${actual} does not match DESKTOP_GPG_FINGERPRINT"
+            exit 1
+          fi
+          printf 'fingerprint=%s\n' "$actual" >> "$GITHUB_OUTPUT"
+          gpg --armor --export "$actual" > "$RUNNER_TEMP/release/dsh-linux-desktop-signing-key.asc"
+      - name: Add the signing fingerprint to the notes
+        working-directory: ${{ runner.temp }}/release
+        env:
+          KEY_FINGERPRINT: ${{ steps.key.outputs.fingerprint }}
+        run: |
+          printf '\nSigning key fingerprint: `%s`\n' "$KEY_FINGERPRINT" >> release-notes.md
+      - name: Sign checksums and notes
+        working-directory: ${{ runner.temp }}/release
+        env:
+          GPG_PASSPHRASE: ${{ secrets.DESKTOP_GPG_PASSPHRASE }}
+          KEY_FINGERPRINT: ${{ steps.key.outputs.fingerprint }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          if [ -z "${GPG_PASSPHRASE:-}" ]; then
+            echo "::error::publish requires DESKTOP_GPG_PASSPHRASE; no signature was produced"
+            exit 1
+          fi
+          printf '%s' "$GPG_PASSPHRASE" > "$RUNNER_TEMP/pass"
+          chmod 600 "$RUNNER_TEMP/pass"
+          common=(--batch --yes --pinentry-mode loopback --passphrase-file "$RUNNER_TEMP/pass" --local-user "$KEY_FINGERPRINT")
+          gpg "${common[@]}" --armor --detach-sign --output SHA256SUMS.asc SHA256SUMS
+          gpg "${common[@]}" --armor --clearsign --output release-notes.md.asc release-notes.md
+          gpg --batch --verify SHA256SUMS.asc SHA256SUMS
+          gpg --batch --verify release-notes.md.asc >/dev/null
+      - name: Create the draft release
+        working-directory: ${{ runner.temp }}/release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          extra=()
+          if [ "$PRERELEASE" = "true" ]; then
+            extra+=(--prerelease)
+          fi
+          gh release create "$RELEASE_TAG" \
+            --draft --target "$GITHUB_SHA" --verify-tag=false \
+            --title "DSH Linux Desktop $RELEASE_VERSION (community build)" \
+            --notes-file release-notes.md \
+            "${extra[@]}"
+      - name: Upload assets
+        working-directory: ${{ runner.temp }}/release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release upload "$RELEASE_TAG" \
+            ./*.deb SHA256SUMS SHA256SUMS.asc release-notes.md.asc \
+            THIRD_PARTY_NOTICES.md build-record.json dsh-linux-desktop-signing-key.asc
+      - name: Publish the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+        run: gh release edit "$RELEASE_TAG" --draft=false --latest=false
+      - name: Verify published assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          gh release view "$RELEASE_TAG" --json isDraft,assets \
+            --jq '"draft=\(.isDraft)", (.assets[] | "\(.name)\t\(.size)")'
+      - name: Remove the key material
+        if: always()
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          gpgconf --kill gpg-agent >/dev/null 2>&1 || true
+          rm -rf "$RUNNER_TEMP/gnupg" "$RUNNER_TEMP/key.asc" "$RUNNER_TEMP/pass"

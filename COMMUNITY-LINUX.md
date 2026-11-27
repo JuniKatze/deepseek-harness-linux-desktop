@@ -43,7 +43,7 @@ sha256sum -c SHA256SUMS --ignore-missing
 sudo apt install ./dsh-desktop-linux-<version>-linux-amd64-unsigned.deb
 ```
 
-The package is currently unsigned. Verify that it came from this repository's Releases page before installing.
+The package is currently unsigned at the dpkg level. Releases published after the signing switch also ship `SHA256SUMS.asc` and `dsh-linux-desktop-signing-key.asc`; when those files are present, verify the signature as described in [Release and verification](#release-and-verification) before installing. Verify that it came from this repository's Releases page either way.
 
 The sidebar uses the upstream DeepSeek Harness logo and wordmark. Closing the workspace window hides it to the system tray without stopping tasks; use the tray menu to reopen it or explicitly quit. Quitting warns before interrupting active tasks. This does not enable login autostart or a separate background service.
 
@@ -61,6 +61,41 @@ The Linux titlebar is a shell-owned document, separate from the unchanged Web wo
 `.github/workflows/community-ci.yml` runs on every push to `community/linux-desktop`, on pull requests targeting it, and on manual dispatch. Five hosted `ubuntu-24.04` jobs cover the upstream boundary, static and documentation gates, the build, lint and duplication, and the Desktop tests; the `community checks passed` aggregate job is the single required check. The workflow pins Node.js 26.13.1 and uses the repository `pnpm` release from `packageManager`; it needs no self-hosted runner labels or repository secrets.
 
 The upstream automatic lanes listed below are disabled because their jobs target runners and credentials this fork does not operate. Their `on:` blocks are reduced to `workflow_dispatch` in `ci.yml`, `ci-windows.yml`, `ci-python.yml`, `ci-master.yml`, `release.yml`, `release-vendor.yml`, `sandbox.yml`, `e2e.yml`, and `build-preview-cloudflare.yml`, and the trigger comments are updated to match; their jobs and steps remain the upstream definitions, so re-enabling a lane is a one-block change. `scripts/ci-workflow.spec.ts` pins the disabled event sets, and `scripts/community-ci-workflow.spec.ts` owns the community lane. After syncing upstream, reapply these trigger changes and re-run both specs; `verify-community-upstream` protects only the five upstream trees, not `.github/`.
+
+### Release and verification
+
+`.github/workflows/release-linux-desktop.yml` is the only release path for the Debian package. It is manual dispatch only: `version` must equal `apps/desktop/package.json`, `publish` defaults to `false`, and `confirm` must read `publish <version>` before anything is signed. The `build` job runs the complete `package:desktop:linux:x64` chain on a hosted `ubuntu-24.04` runner with Node.js 26.13.1, then [the release helper](scripts/release-linux-desktop.ts) validates the packaging evidence, the `.deb` control fields, the dependency alternatives for Debian 12 and 13, the packaged file list, and the runtime smoke stages, and writes `SHA256SUMS`, `build-record.json`, `release-notes.md`, and `THIRD_PARTY_NOTICES.md`. The `verify` job downloads that suite and re-checks it independently against the workflow commit. With `publish=false` the run stops there: no tag, no release, and no signature.
+
+Publication requires a `desktop-release` Environment with required reviewers and a deployment branch rule for `community/linux-desktop`. Configure it before the first signed run: GitHub creates an unprotected Environment automatically when the job first references a name that does not exist, and any approval then applies only from that point. The `publish` job checks out no repository code and runs only GitHub-owned actions plus `sha256sum`, `gpg`, `git`, and `gh`, so repository scripts never execute where the signing key is available. Its only write permission is `contents: write`.
+
+The signing material lives in three Environment secrets, never in the repository: `DESKTOP_GPG_PRIVATE_KEY` (ASCII-armored key, or base64 of the armored block), `DESKTOP_GPG_PASSPHRASE`, and `DESKTOP_GPG_FINGERPRINT` (40 hexadecimal characters). The job fails before producing any output when a secret is missing, when the imported key fingerprint differs, or when `gpg` cannot sign; it never writes a placeholder signature. The key exists only in GitHub Secrets and in `$RUNNER_TEMP/gnupg`, which an `always()` step removes.
+
+The job also refuses to continue when a release or tag of that name already exists, creates the release as a draft at the workflow commit, uploads the assets, and only then makes the draft public. A failure before that last step leaves the release invisible as a draft; because the tag already exists at that point, delete the draft and the tag by hand before retrying the same version. The workflow never force-pushes, never moves a tag, and never overwrites an uploaded asset.
+
+Each signed release publishes the armored public key as `dsh-linux-desktop-signing-key.asc`, a detached signature `SHA256SUMS.asc`, and a clearsigned `release-notes.md.asc`. The job appends the signing fingerprint to the release body before signing, so the body and both signatures name the same key. After the first signed release, record that fingerprint here; keep it identical to the release body and never commit key material.
+
+Users verify a release with:
+
+```sh
+gpg --import dsh-linux-desktop-signing-key.asc
+gpg --verify SHA256SUMS.asc SHA256SUMS
+sha256sum -c SHA256SUMS
+sudo apt install ./dsh-desktop-linux-<version>-linux-amd64-unsigned.deb
+```
+
+The signature binds the published bytes to the workflow and commit that produced them; it is not a code audit, and the `.deb` payload itself remains unsigned at the dpkg level. A compromised build job could still produce a malicious package that passes these mechanical checks, so review the released commit and the run that produced it.
+
+The `linux-desktop-v*` tag trigger stays disabled. Enable it only after `desktop-release` has required reviewers, and keep the rule that the tag must point at the commit being released; the same overwrite checks then apply. Manual dispatch is the supported path until that change has been reviewed.
+
+Rehearse locally without any secret and without uploading:
+
+```sh
+pnpm exec tsx scripts/release-linux-desktop.ts prepare --version <version> --commit <sha> --out /tmp/dsh-release
+pnpm exec tsx scripts/release-linux-desktop.ts verify-suite --version <version> --commit <sha> --dir /tmp/dsh-release
+sha256sum -c /tmp/dsh-release/SHA256SUMS
+```
+
+The helper reads the newest complete `apps/desktop/.desktop-build/packaging-runs/<id>` record; pass `--run <dir>` to verify an older run, and `--min-bytes`/`--max-bytes` only for fixture-sized packages. Run it through `gh workflow run release-linux-desktop.yml -f version=<version> -f publish=false` for a hosted dry run. This fork does not provide an apt repository, dpkg-level package signatures, or in-app automatic updates.
 
 ### Upstream release sync
 
@@ -132,7 +167,7 @@ sha256sum -c SHA256SUMS --ignore-missing
 sudo apt install ./dsh-desktop-linux-<版本>-linux-amd64-unsigned.deb
 ```
 
-当前安装包未签名。安装前请确认文件来自本仓库的 Releases 页面。
+当前安装包在 dpkg 层未签名。启用签名后发布的版本还会附带 `SHA256SUMS.asc` 与 `dsh-linux-desktop-signing-key.asc`；存在这些文件时，必须先按[发布与校验](#发布与校验)校验签名再安装。无论哪种情况，都要确认文件来自本仓库的 Releases 页面。
 
 侧栏使用上游 DeepSeek Harness 的 logo 和字标。关闭工作区窗口会隐藏到系统托盘，不会停止任务；通过托盘菜单可以重新打开或明确退出，退出前会提示正在运行的任务将被中断。这不启用登录自启动，也不安装独立后台服务。
 
@@ -150,6 +185,41 @@ Linux 标题栏是壳自有的文档，与独立 WebContentsView 中原样的 We
 `.github/workflows/community-ci.yml` 在每次推送到 `community/linux-desktop`、以其为目标的拉取请求以及手动触发时运行。五个托管 `ubuntu-24.04` 任务分别覆盖上游边界、静态与文档门禁、构建、lint 与重复代码检查，以及 Desktop 测试；`community checks passed` 聚合任务就是唯一必需的检查。工作流固定 Node.js 26.13.1，并使用 `packageManager` 指定的仓库 pnpm 版本，不依赖自建 runner 标签或仓库密钥。
 
 下列上游自动流水线已关闭，因为它们的任务依赖本分叉不运营的 runner 和凭证。在 `ci.yml`、`ci-windows.yml`、`ci-python.yml`、`ci-master.yml`、`release.yml`、`release-vendor.yml`、`sandbox.yml`、`e2e.yml` 和 `build-preview-cloudflare.yml` 中把 `on:` 块缩减为 `workflow_dispatch`，并同步更新触发器说明；其 jobs 与 steps 仍保持上游定义，重新启用某条流水线只需改回一个块。`scripts/ci-workflow.spec.ts` 固定已关闭的事件集合，`scripts/community-ci-workflow.spec.ts` 负责社区流水线。同步上游后必须重新应用这些触发器改动并重跑两个 spec；`verify-community-upstream` 只保护五棵上游树，不保护 `.github/`。
+
+### 发布与校验
+
+`.github/workflows/release-linux-desktop.yml` 是 Debian 安装包唯一的发布路径。它只能手动触发：`version` 必须等于 `apps/desktop/package.json`，`publish` 默认为 `false`，并且在任何签名动作之前 `confirm` 必须写成 `publish <version>`。`build` 任务在托管的 `ubuntu-24.04`、Node.js 26.13.1 上跑完整的 `package:desktop:linux:x64` 链，然后由[发布辅助脚本](scripts/release-linux-desktop.ts)校验打包证据、`.deb` 控制字段、Debian 12/13 两种依赖命名、安装文件清单以及运行时冒烟 stage，最后写出 `SHA256SUMS`、`build-record.json`、`release-notes.md` 和 `THIRD_PARTY_NOTICES.md`。`verify` 任务下载该套件，并针对工作流提交独立复核。`publish=false` 时流程到此为止：不打标签、不建 release、不产生签名。
+
+发布依赖名为 `desktop-release` 的 Environment，并为其配置必需审批者和 `community/linux-desktop` 部署分支限制。必须在首次签名运行前配置好：如果任务引用了一个不存在的名称，GitHub 会自动创建一个无保护的 Environment，之后补配的审批只对新运行生效。`publish` 任务不 checkout 任何仓库代码，只运行 GitHub 自有 action 以及 `sha256sum`、`gpg`、`git`、`gh`，因此仓库脚本不会在密钥可用的步骤里执行。它唯一的写权限是 `contents: write`。
+
+签名材料只放在三个 Environment secret 中，绝不进入仓库：`DESKTOP_GPG_PRIVATE_KEY`（ASCII-armored 私钥，或其 armored 文本的 base64）、`DESKTOP_GPG_PASSPHRASE` 和 `DESKTOP_GPG_FINGERPRINT`（40 位十六进制）。缺少任一 secret、导入密钥的指纹不符或 `gpg` 无法签名时，任务会在产生任何签名文件之前失败，绝不写入占位签名。私钥只存在于 GitHub Secrets 与 `$RUNNER_TEMP/gnupg`，后者由 `always()` 步骤删除。
+
+同名 release 或 tag 已存在时，任务拒绝继续；否则它以工作流提交为 target 创建 **draft** release，上传资产，最后才把 draft 转正。最后一步之前失败只会留下对外不可见的 draft；由于此时 tag 已存在，重试同一版本前必须人工删除该 draft 和 tag。工作流不使用 force-push，不移动 tag，也不覆盖已上传资产。
+
+每次签名发布都会附带公钥 `dsh-linux-desktop-signing-key.asc`、detached 签名 `SHA256SUMS.asc`，以及 clearsign 的 `release-notes.md.asc`。任务在签名前把签名指纹追加到 release 正文，因此正文与两个签名指向同一把密钥。首次签名发布之后，把该指纹记录在本节；它必须与 release 正文一致，且任何情况下都不要提交密钥材料。
+
+用户校验步骤：
+
+```sh
+gpg --import dsh-linux-desktop-signing-key.asc
+gpg --verify SHA256SUMS.asc SHA256SUMS
+sha256sum -c SHA256SUMS
+sudo apt install ./dsh-desktop-linux-<版本>-linux-amd64-unsigned.deb
+```
+
+签名证明的是"这些字节由该工作流从该提交构建并发布"，不是代码审计；`.deb` 载荷本身在 dpkg 层仍未签名。构建任务若被攻陷，仍可能产出通过机械校验的恶意包，因此要复核被发布的提交和产生它的运行。
+
+`linux-desktop-v*` tag 触发保持关闭。只有在 `desktop-release` 配好必需审批者、并保留"tag 必须指向本次提交"的规则之后才能启用；届时防覆盖检查同样生效。在该改动通过评审之前，手动触发是唯一受支持的方式。
+
+无需任何 secret、也不上传的本地演练：
+
+```sh
+pnpm exec tsx scripts/release-linux-desktop.ts prepare --version <版本> --commit <sha> --out /tmp/dsh-release
+pnpm exec tsx scripts/release-linux-desktop.ts verify-suite --version <版本> --commit <sha> --dir /tmp/dsh-release
+sha256sum -c /tmp/dsh-release/SHA256SUMS
+```
+
+辅助脚本默认读取最新的完整 `apps/desktop/.desktop-build/packaging-runs/<id>` 记录；用 `--run <dir>` 复核旧的运行，只有夹具尺寸的包才需要 `--min-bytes`/`--max-bytes`。托管干跑使用 `gh workflow run release-linux-desktop.yml -f version=<版本> -f publish=false`。本分叉不提供 apt 仓库、dpkg 层包签名或应用内自动更新。
 
 ### 上游发布同步
 
