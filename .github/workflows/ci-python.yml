@@ -1,13 +1,10 @@
 name: CI Python
 
-# Python pull-request lanes run in their own workflow so a slow runtime build
-# does not keep the CI run in progress: GitHub re-runs failed jobs only after
-# every job of a run finishes, so each workflow can be re-run without waiting
-# for the others. Branch protection requires this workflow's "python checks
-# passed" verdict beside CI's "all checks passed" and CI Windows' "windows
-# checks passed".
+# Python lanes retained for manual dispatch. Automatic pull-request triggering
+# is disabled in this community fork, where Community CI is the single required
+# check; these jobs still target runners and secrets this fork does not operate.
 on:
-  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 
@@ -17,7 +14,7 @@ env:
   # into apps/cli/cordis.yml (AppCLIEntry disables the row when set).
   DSH_TELEMETRY_DISABLED: '1'
 
-# Cancel a superseded pull-request run on a new push, as in ci.yml.
+# Cancel a superseded manual run on a new dispatch.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

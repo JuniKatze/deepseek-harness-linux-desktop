@@ -56,6 +56,12 @@ The Linux titlebar is a shell-owned document, separate from the unchanged Web wo
 - Office conversion uses the bundled WASM engine instead of a native LibreOffice engine.
 - Only amd64 is currently packaged.
 
+### Continuous integration
+
+`.github/workflows/community-ci.yml` runs on every push to `community/linux-desktop`, on pull requests targeting it, and on manual dispatch. Five hosted `ubuntu-24.04` jobs cover the upstream boundary, static and documentation gates, the build, lint and duplication, and the Desktop tests; the `community checks passed` aggregate job is the single required check. The workflow pins Node.js 26.13.1 and uses the repository `pnpm` release from `packageManager`; it needs no self-hosted runner labels or repository secrets.
+
+The upstream automatic lanes listed below are disabled because their jobs target runners and credentials this fork does not operate. Their `on:` blocks are reduced to `workflow_dispatch` in `ci.yml`, `ci-windows.yml`, `ci-python.yml`, `ci-master.yml`, `release.yml`, `release-vendor.yml`, `sandbox.yml`, `e2e.yml`, and `build-preview-cloudflare.yml`, and the trigger comments are updated to match; their jobs and steps remain the upstream definitions, so re-enabling a lane is a one-block change. `scripts/ci-workflow.spec.ts` pins the disabled event sets, and `scripts/community-ci-workflow.spec.ts` owns the community lane. After syncing upstream, reapply these trigger changes and re-run both specs; `verify-community-upstream` protects only the five upstream trees, not `.github/`.
+
 ### Build
 
 From the repository root:
@@ -120,6 +126,12 @@ Linux 标题栏是壳自有的文档，与独立 WebContentsView 中原样的 We
 - 不在 GUI 中管理 `dsh` 命令。
 - Office 转换使用随包的 WASM 引擎，不提供 Linux 原生 LibreOffice 引擎。
 - 当前只打包 amd64。
+
+### 持续集成
+
+`.github/workflows/community-ci.yml` 在每次推送到 `community/linux-desktop`、以其为目标的拉取请求以及手动触发时运行。五个托管 `ubuntu-24.04` 任务分别覆盖上游边界、静态与文档门禁、构建、lint 与重复代码检查，以及 Desktop 测试；`community checks passed` 聚合任务就是唯一必需的检查。工作流固定 Node.js 26.13.1，并使用 `packageManager` 指定的仓库 pnpm 版本，不依赖自建 runner 标签或仓库密钥。
+
+下列上游自动流水线已关闭，因为它们的任务依赖本分叉不运营的 runner 和凭证。在 `ci.yml`、`ci-windows.yml`、`ci-python.yml`、`ci-master.yml`、`release.yml`、`release-vendor.yml`、`sandbox.yml`、`e2e.yml` 和 `build-preview-cloudflare.yml` 中把 `on:` 块缩减为 `workflow_dispatch`，并同步更新触发器说明；其 jobs 与 steps 仍保持上游定义，重新启用某条流水线只需改回一个块。`scripts/ci-workflow.spec.ts` 固定已关闭的事件集合，`scripts/community-ci-workflow.spec.ts` 负责社区流水线。同步上游后必须重新应用这些触发器改动并重跑两个 spec；`verify-community-upstream` 只保护五棵上游树，不保护 `.github/`。
 
 ### 构建
 

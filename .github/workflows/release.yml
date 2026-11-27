@@ -2,22 +2,19 @@
 # entries, all on one version. The vendored framework and the native packages are
 # separate sequences with their own workflows and version lines.
 #
-# Pack and dependency-layout verification run without credentials on every pull
-# request and master push. Publication is a manual workflow_dispatch of
-# release-publish.yml from a dsh-v* tag.
+# Pack and dependency-layout verification run without credentials on manual
+# dispatch. Publication is a manual workflow_dispatch of release-publish.yml
+# from a dsh-v* tag.
 name: Release (dsh)
 
 on:
-  pull_request:
-  push:
-    branches: [master]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  # Pack runs per ref so concurrent pull requests never displace each other.
+  # Pack runs per ref so concurrent runs never displace each other.
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 

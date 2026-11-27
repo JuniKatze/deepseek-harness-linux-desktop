@@ -1,0 +1,136 @@
+# The community fork's only effective CI. The upstream CI, release, e2e,
+# sandbox, and preview workflows are manual-only because their jobs target
+# runners and credentials this fork does not operate. This workflow composes
+# the existing gate scripts instead of reimplementing them, and its aggregate
+# job is the single required check.
+name: Community CI
+
+on:
+  push:
+    branches: [community/linux-desktop]
+  pull_request:
+    branches: [community/linux-desktop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  COMMUNITY_NODE_VERSION: '26.13.1'
+  DSH_TELEMETRY_DISABLED: '1'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  upstream-boundary:
+    name: upstream boundary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: ${{ env.COMMUNITY_NODE_VERSION }}
+      - run: node scripts/verify-community-upstream.ts
+
+  static:
+    name: docs and static gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: ${{ env.COMMUNITY_NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Static gates
+        env:
+          DSH_ARCHIVE_BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || 'HEAD' }}
+        run: pnpm run check:ci:static
+
+  build:
+    name: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: ${{ env.COMMUNITY_NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check:ci:build
+
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: ${{ env.COMMUNITY_NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+      - run: pnpm run check:ci:lint:contracts-ready
+
+  desktop:
+    name: desktop tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: ${{ env.COMMUNITY_NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run test apps/desktop/tests
+
+  community-checks:
+    name: community checks passed
+    needs: [upstream-boundary, static, build, lint, desktop]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to succeed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          node -e '
+            const needs = JSON.parse(process.env.NEEDS)
+            const failed = Object.entries(needs).filter(([, job]) => job.result !== "success")
+            if (failed.length !== 0) {
+              console.error(failed.map(([name, job]) => `${name}: ${job.result}`).join("\n"))
+              process.exit(1)
+            }
+            console.log(`all ${Object.keys(needs).length} required jobs succeeded`)
+          '

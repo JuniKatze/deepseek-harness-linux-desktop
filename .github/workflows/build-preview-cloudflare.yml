@@ -1,16 +1,15 @@
 name: Build PR preview
 
-# Every push to a pull request publishes that pull request's preview to
-# Cloudflare Pages under its own branch alias, behind Cloudflare Access. The
+# Automatic pull-request triggering is disabled in this community fork, which
+# does not operate Cloudflare credentials; the job definitions are retained for
+# future re-enabling. A pull-request run publishes the preview to Cloudflare
+# Pages under that pull request's branch alias, behind Cloudflare Access. The
 # upload carries build products plus the snapshot diff page, which embeds
 # committed `snapshots/` diff text: the workflow never grants the deployment
-# platform access to this repository's sources. This lane also owns the
-# aggregate test and script type checks that the required Linux consumers no
-# longer repeat on every pull request.
+# platform access to this repository's sources.
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
+  workflow_dispatch:
 
 # Within one pull request the newest build wins. Across pull requests there is
 # nothing to serialize: each uploads to its own branch alias, so two deployments

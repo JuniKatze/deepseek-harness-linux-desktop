@@ -71,3 +71,26 @@ describe('historical package references', () => {
       .toEqual([{ file, line: 3, ref: removedReference }])
   })
 })
+
+describe('release-tag-pinned upstream links', () => {
+  const upstream = 'https://github.com/deepseek-ai/deepseek-harness'
+
+  it.each([
+    ['dsh release blob', `${upstream}/blob/dsh-v0.2.1-alpha.2/${removedReference}`],
+    ['vendor release tree', `${upstream}/tree/vendor-cordis-v1.2.3/${removedReference}`],
+    ['native release blob', `${upstream}/blob/node-addon-system-v0.2.0/${removedReference}`],
+  ])('ignores a %s into the released tree', (_name, url) => {
+    expect(scan('docs/current.md', url)).toEqual([])
+  })
+
+  it.each(['master', 'main', 'latest', 'dsh-v-feature'])('still rejects an upstream %s link to a missing package', (ref) => {
+    const file = 'docs/current.md'
+    expect(scan(file, `${upstream}/blob/${ref}/${removedReference}`)).toEqual([{ file, line: 1, ref: removedReference }])
+  })
+
+  it('still rejects a stale current-tree reference beside a release-tag link', () => {
+    const file = 'docs/current.md'
+    const url = `${upstream}/blob/dsh-v0.2.1-alpha.2/${removedReference}`
+    expect(scan(file, `${url} ${removedReference}`)).toEqual([{ file, line: 1, ref: removedReference }])
+  })
+})

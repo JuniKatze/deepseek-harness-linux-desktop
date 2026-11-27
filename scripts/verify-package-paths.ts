@@ -49,13 +49,24 @@ function realPackageNames(repoRoot: string): Set<string> {
 }
 
 /**
+ * Release tags in this repository: the dsh family, per-package vendor tags, and
+ * the native addon sequence. A GitHub blob or tree link pinned to one of these
+ * describes the released tree, not the current checkout.
+ */
+const RELEASE_TAG = String.raw`(?:dsh-v|vendor-[A-Za-z0-9._-]+-v|node-addon-system-v)\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?`
+
+/**
  * Match a `packages/<path>` reference token. The character class is plain path
  * characters only, so a glob (`*`), placeholder (`<`, `>`), or brace expansion
  * (`{`, `}`, `,`) terminates the match before those chars and is never probed —
  * those are patterns, not real paths. A trailing `.`/`/` (e.g. a sentence-ending
- * period) is trimmed before the existence check.
+ * period) is trimmed before the existence check. Upstream GitHub blob and tree
+ * links pinned to a release tag are not current-tree references.
  */
-const PKG_REF = /\bpackages\/[A-Za-z0-9._/-]+/g
+const PKG_REF = new RegExp(
+  String.raw`(?<!https://github\.com/deepseek-ai/deepseek-harness/(?:blob|tree)/${RELEASE_TAG}/)\bpackages/[A-Za-z0-9._/-]+`,
+  'g',
+)
 
 function isDriftedPackageReference(repoRoot: string, packageNames: ReadonlySet<string>, ref: string): boolean {
   if (existsSync(resolve(repoRoot, ref))) return false
