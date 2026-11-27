@@ -18,6 +18,10 @@ assert.equal(process.versions.node, descriptor.release.nodeVersion, 'Run with th
 assert.equal(process.platform, descriptor.platform)
 assert.equal(process.arch, descriptor.arch)
 const resourcesRuntime = process.argv[3] ?? join(dirname(root), 'runtime')
+if (descriptor.platform === 'linux' && descriptor.arch === 'x64') {
+  const primary = JSON.parse(readFileSync(join(resourcesRuntime, 'primary-runtime', 'runtime.json'), 'utf8'))
+  assert.equal(primary.node, '26.13.1', 'Linux desktop must embed Node 26.13.1')
+}
 const requireRuntime = createRequire(join(root, 'package.json'))
 const scratch = mkdtempSync(join(tmpdir(), 'dsh-runtime-payload-'))
 

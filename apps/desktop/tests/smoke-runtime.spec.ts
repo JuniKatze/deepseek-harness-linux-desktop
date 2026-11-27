@@ -9,7 +9,7 @@ import WebServer from '@deepseek-ai/dsh-host-webserver'
 import * as Connection from '@deepseek-ai/dsh-client-connection'
 import * as DesktopAuthentication from '@deepseek-ai/dsh-host-authentication-desktop'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { assertOfficeSkillsLoadable, smokeDesktopRuntime } from '../scripts/smoke-runtime.ts'
+import { assertOfficeSkillsLoadable, assertPtcRuntimeSmoke, smokeDesktopRuntime } from '../scripts/smoke-runtime.ts'
 import { desktopProfileName } from '../src/desktop-identity.ts'
 import { runtimeFixture } from './runtime-fixture.ts'
 
@@ -75,6 +75,7 @@ it('uses the private readiness Cookie for every packaged runtime HTTP probe', as
       else if (path === '/desktop-smoke') response.end('plugin route ready')
       else if (path === '/desktop-smoke-install') response.end('{}')
       else if (path === '/desktop-smoke-installed') response.end('installed plugin ready')
+      else if (path === '/desktop-smoke-ptc') response.end(JSON.stringify({ value: 2, output: [] }))
       else if (path === '/desktop-smoke-skills') response.end(JSON.stringify(loadedSkills))
       else if (path?.startsWith('/desktop-smoke-office/')) response.end('%PDF-1.7\nfixture\n%%EOF')
       else if (path?.startsWith('/desktop-smoke-office-operations/')) response.end(JSON.stringify({
@@ -107,7 +108,7 @@ it('uses the private readiness Cookie for every packaged runtime HTTP probe', as
   vi.spyOn(console, 'log').mockImplementation(() => {})
   await smokeDesktopRuntime(join(root, 'payload'), process.execPath, runtime, {}, resources)
   expect(requests.map(request => request.path)).toEqual([
-    '/', '/desktop-smoke', '/desktop-smoke-install', '/desktop-smoke-installed', '/desktop-smoke-skills',
+    '/', '/desktop-smoke', '/desktop-smoke-install', '/desktop-smoke-installed', '/desktop-smoke-ptc', '/desktop-smoke-skills',
     '/desktop-smoke-office/docx', '/desktop-smoke-office/xlsx', '/desktop-smoke-office/pptx',
     '/desktop-smoke-office-operations/docx', '/desktop-smoke-office-operations/xlsx', '/desktop-smoke-office-operations/pptx',
   ])
@@ -115,6 +116,23 @@ it('uses the private readiness Cookie for every packaged runtime HTTP probe', as
   expect(boundary.stop).toHaveBeenCalledOnce()
   expect(smokeHome).toBeDefined()
   expect(existsSync(smokeHome!)).toBe(false)
+})
+
+describe('assertPtcRuntimeSmoke', () => {
+  it('accepts a completion of 2 with no program failure', () => {
+    expect(() => { assertPtcRuntimeSmoke({ value: 2 }) }).not.toThrow()
+  })
+
+  it('reports the program failure kind and message', () => {
+    const error = { kind: 'protocol', message: 'bootstrap protocol mismatch; upgrade launch.bootstrapPath with the host' }
+    expect(() => { assertPtcRuntimeSmoke({ error }) }).toThrow(
+      `desktop runtime: PTC program failed: ${error.kind}: ${error.message}`,
+    )
+  })
+
+  it('rejects a different completion value', () => {
+    expect(() => { assertPtcRuntimeSmoke({ value: 3 }) }).toThrow('desktop runtime: PTC program returned 3 instead of 2')
+  })
 })
 
 describe('assertOfficeSkillsLoadable', () => {

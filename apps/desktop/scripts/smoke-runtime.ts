@@ -15,6 +15,28 @@ import type { DesktopRuntimeDescriptor } from '../src/runtime-tree.ts'
 
 const OFFICE_SKILLS = ['office']
 
+/** Packaged `/desktop-smoke-ptc` body: the PTC run's completion or its program failure. */
+export interface PtcSmokeOutcome {
+  /** Completion value; absent when the program failed. */
+  readonly value?: unknown
+  /** Program failure, retained with the kind and message the runtime reported. */
+  readonly error?: { readonly kind: string; readonly message: string }
+}
+
+/**
+ * Require the packaged PTC runtime to complete `1 + 1` with 2 and no program failure.
+ * @param outcome - JSON body reported by the packaged `/desktop-smoke-ptc` route.
+ * @throws Error naming the program failure kind and message, or the unexpected completion value.
+ */
+export function assertPtcRuntimeSmoke(outcome: PtcSmokeOutcome): void {
+  if (outcome.error !== undefined) {
+    throw new Error(`desktop runtime: PTC program failed: ${outcome.error.kind}: ${outcome.error.message}`)
+  }
+  if (outcome.value !== 2) {
+    throw new Error(`desktop runtime: PTC program returned ${JSON.stringify(outcome.value)} instead of 2`)
+  }
+}
+
 /**
  * Require the bundled `office` skill to be listed and loaded with a nonempty body.
  * @param results - Host probe results; `bytes` is the loaded body length, 0 when unlisted or not loaded.
@@ -132,6 +154,16 @@ export function apply(ctx) {
         response.end(inspect(error, { depth: 5 }))
       }
     } }))
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/desktop-smoke-ptc',
+    async handler(_request, response) {
+      try {
+        const program = ctx.ptcRuntime.programFormat === 'function-body' ? 'return 1 + 1' : '1 + 1'
+        response.end(JSON.stringify(await ctx.ptcRuntime.run(ctx.ptcRuntime.resolve({ program, bindings: [] }))))
+      } catch (error) {
+        response.statusCode = 500
+        response.end(inspect(error, { depth: 5 }))
+      }
+    } }))
   for (const input of ${JSON.stringify(inputs)}) {
     ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/desktop-smoke-office/' + input.extension,
       async handler(_request, response) {
@@ -174,7 +206,7 @@ export function apply(ctx) {
   }
 }
 `)
-    writeFileSync(join(plugin, 'bundle.yml'), '- insert:\n    - id: desktop-runtime-smoke-plugin\n      name: desktop-runtime-smoke-plugin\n      inject: [webServer, officeKit, pluginManager, skills]\n')
+    writeFileSync(join(plugin, 'bundle.yml'), '- insert:\n    - id: desktop-runtime-smoke-plugin\n      name: desktop-runtime-smoke-plugin\n      inject: [webServer, officeKit, pluginManager, skills, ptcRuntime]\n')
     cpSync(plugin, join(profile, 'node_modules', pluginName), { recursive: true })
     const manifest = JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8')) as {
       dependencies?: Record<string, string>
@@ -231,6 +263,17 @@ export function apply(ctx) {
     if (installed === undefined || await installed.text() !== 'installed plugin ready') {
       throw new Error(`desktop runtime: bundled pnpm plugin installation failed: ${installationResult}`)
     }
+    const ptc = await fetch(new URL('/desktop-smoke-ptc', hostUrl), { headers: { cookie }, signal: AbortSignal.timeout(240_000) })
+    const ptcBody = await ptc.text()
+    if (!ptc.ok) throw new Error(`desktop runtime: PTC program execution failed: ${ptcBody}`)
+    let ptcOutcome: PtcSmokeOutcome
+    try {
+      ptcOutcome = JSON.parse(ptcBody) as PtcSmokeOutcome
+    } catch (error) {
+      throw new Error(`desktop runtime: PTC program execution returned invalid JSON: ${ptcBody}`, { cause: error })
+    }
+    assertPtcRuntimeSmoke(ptcOutcome)
+    console.log('desktop runtime: PTC runtime evaluation passed')
     const skills = await fetch(new URL('/desktop-smoke-skills', hostUrl), { headers: { cookie }, signal: AbortSignal.timeout(120_000) })
     if (!skills.ok) throw new Error(`desktop runtime: Office skill loading failed: ${await skills.text()}`)
     const loadedSkills = await skills.json() as { name: string; bytes: number }[]

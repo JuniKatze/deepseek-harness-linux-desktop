@@ -82,7 +82,21 @@ export async function downloadRuntimeNpmPackage(artifact: RuntimeNpmArchive, des
 }
 
 /**
+ * Resolve the exact Node release one target embeds, including target-specific pins.
+ * @param target - Target interpreter platform.
+ * @param runtimeLock - Locked interpreter inputs; defaults to the release lock.
+ * @returns Node release recorded in the target's payload manifest.
+ */
+export function primaryRuntimeNodeVersion(
+  target: PrimaryRuntimeTarget, runtimeLock: typeof lock = lock,
+): string {
+  const artifact = runtimeLock.targets[target]
+  return 'nodeVersion' in artifact ? artifact.nodeVersion : runtimeLock.nodeVersion
+}
+
+/**
  * Prepare the locked standalone Node independently of Python and pnpm.
+ * Archives and digests are the official entries in `https://nodejs.org/dist/v<version>/SHASUMS256.txt`.
  * @param target - Target interpreter platform.
  * @param destination - Directory receiving bin/node and LICENSE.
  * @param cache - Verified archive cache.
@@ -90,8 +104,9 @@ export async function downloadRuntimeNpmPackage(artifact: RuntimeNpmArchive, des
  */
 export async function downloadNodeRuntime(target: PrimaryRuntimeTarget, destination: string, cache: string): Promise<void> {
   const artifact = lock.targets[target]
-  const filename = `node-v${lock.nodeVersion}-${artifact.nodeArchive}`
-  const archive = await downloadPrimaryRuntimeAsset(`https://nodejs.org/dist/v${lock.nodeVersion}/${filename}`, artifact.nodeSha256, cache)
+  const nodeVersion = primaryRuntimeNodeVersion(target)
+  const filename = `node-v${nodeVersion}-${artifact.nodeArchive}`
+  const archive = await downloadPrimaryRuntimeAsset(`https://nodejs.org/dist/v${nodeVersion}/${filename}`, artifact.nodeSha256, cache)
   const staging = mkdtempSync(join(tmpdir(), 'dsh-node-'))
   try {
     if (target === 'win-x64') await extractZip(archive, { dir: staging })
@@ -122,7 +137,8 @@ async function pythonArchive(target: keyof typeof lock.targets, cache: string): 
 export function primaryRuntimePayloadDigest(
   target: keyof typeof lock.targets, runtimeLock: typeof lock, pnpmVersion: string | undefined,
 ): string {
-  const { pythonVersion, pythonRelease, nodeVersion, wheels, pythonPackages } = runtimeLock
+  const { pythonVersion, pythonRelease, wheels, pythonPackages } = runtimeLock
+  const nodeVersion = primaryRuntimeNodeVersion(target, runtimeLock)
   // Identity preserves key order within the selected target, wheel records and distribution map, plus wheel-entry order.
   // Bump format when extraction or assembly changes payload bytes without changing locked inputs.
   return createHash('sha256').update(JSON.stringify({
@@ -231,7 +247,7 @@ export async function preparePrimaryRuntime(options: PreparePrimaryRuntimeOption
       arch,
       payloadDigest: primaryRuntimePayloadDigest(target, lock, pnpmVersion),
       python: lock.pythonVersion,
-      ...(pnpmVersion === undefined ? {} : { node: lock.nodeVersion, pnpm: pnpmVersion }),
+      ...(pnpmVersion === undefined ? {} : { node: primaryRuntimeNodeVersion(target), pnpm: pnpmVersion }),
       pythonPackages: lock.pythonPackages,
     }
     const entries = workspaceDependencyPaths(output, manifest)

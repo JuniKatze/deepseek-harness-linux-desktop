@@ -11,6 +11,7 @@ This repository is a community fork of [DeepSeek Harness](https://github.com/dee
 - Debian 12 or 13
 - amd64 / x86_64
 - Electron Desktop mode with the bundled DeepSeek Harness Desktop Host
+- Bundled Node.js 26.13.1 primary runtime for workspace dependencies
 
 ### Upstream plugin parity
 
@@ -75,6 +76,7 @@ The verified `.deb` is written under `apps/desktop/.desktop-build/targets/linux-
 - Debian 12 或 13
 - amd64 / x86_64
 - Electron Desktop 模式，并保留随包的 DeepSeek Harness Desktop Host
+- 用于工作区依赖的内置 Node.js 26.13.1 主运行时
 
 ### 上游插件一致性
 

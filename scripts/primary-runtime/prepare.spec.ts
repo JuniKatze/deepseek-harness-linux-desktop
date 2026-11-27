@@ -5,12 +5,28 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { zipSync } from 'fflate'
 import { expect, it } from 'vitest'
-import { downloadPrimaryRuntimeAsset, primaryRuntimePayloadDigest, prunePnpmForeignNativePackages, smokePrimaryRuntime, unpackPrimaryRuntimeWheel } from './prepare.ts'
+import { downloadPrimaryRuntimeAsset, primaryRuntimeNodeVersion, primaryRuntimePayloadDigest, prunePnpmForeignNativePackages, smokePrimaryRuntime, unpackPrimaryRuntimeWheel } from './prepare.ts'
 import lock from './lock.json' with { type: 'json' }
 
 it('covers every SDK wheel target with the shared interpreter lock', () => {
   const platforms = JSON.parse(readFileSync(new URL('../../python/sdk-runtime/platforms.json', import.meta.url), 'utf8')) as Record<string, unknown>
   expect(Object.keys(lock.targets).sort()).toEqual(Object.keys(platforms).map(target => target.replace('macos-', 'mac-')).sort())
+})
+
+it('pins Linux x64 to the official Node 26.13.1 release', () => {
+  // Digests are published in https://nodejs.org/dist/v26.13.1/SHASUMS256.txt.
+  expect(primaryRuntimeNodeVersion('linux-x64')).toBe('26.13.1')
+  expect(lock.targets['linux-x64'].nodeSha256).toBe('518674de2b621728a5e4486f5fb3b7d2900bb3cc4aa97969edaa463db99f9778')
+  for (const target of ['win-x64', 'mac-arm64', 'mac-x64', 'linux-arm64'] as const) {
+    expect(primaryRuntimeNodeVersion(target)).toBe(lock.nodeVersion)
+  }
+})
+
+it('includes the target Node release in the payload identity', () => {
+  const changed = structuredClone(lock)
+  changed.targets['linux-x64'].nodeVersion = '26.13.2'
+  expect(primaryRuntimePayloadDigest('linux-x64', changed, '11.7.0')).not.toBe(primaryRuntimePayloadDigest('linux-x64', lock, '11.7.0'))
+  expect(primaryRuntimePayloadDigest('mac-arm64', changed, '11.7.0')).toBe(primaryRuntimePayloadDigest('mac-arm64', lock, '11.7.0'))
 })
 
 const libraryWheel = Buffer.from('UEsDBAoAAAAAAASeLl0sYMPjDAAAAAwAAAAJAAAAc2FtcGxlLnB5c2FtcGxlID0gNDIKUEsBAh4DCgAAAAAABJ4uXSxgw+MMAAAADAAAAAkAAAAAAAAAAQAAAKSBAAAAAHNhbXBsZS5weVBLBQYAAAAAAQABADcAAAAzAAAAAAA=', 'base64')
