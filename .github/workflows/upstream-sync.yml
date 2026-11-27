@@ -1,0 +1,148 @@
+# Detects the newest upstream `dsh-v*` release tag and prepares it on a long-lived
+# sync branch. The job never merges, never pushes `community/linux-desktop`, and
+# never creates a tag: merging the pull request stays a human decision. The
+# workflow-level token is read-only; write scopes exist only in `prepare`.
+name: Upstream release sync
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Force a dsh-v* release tag; empty selects the newest semver release'
+        type: string
+        required: false
+        default: ''
+      dry_run:
+        description: 'Detect and report only; do not push a branch or open a pull request'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-release-sync
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    name: detect upstream release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      status: ${{ steps.plan.outputs.status }}
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '26.13.1'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - id: plan
+        name: Compare the newest release tag with the pinned baseline
+        run: |
+          set +e
+          pnpm exec tsx scripts/sync-community-upstream.ts plan \
+            --tag "${{ inputs.tag }}" \
+            --json \
+            --report "$RUNNER_TEMP/plan.md" > "$RUNNER_TEMP/plan.json"
+          code=$?
+          set -e
+          if [ -f "$RUNNER_TEMP/plan.md" ]; then cat "$RUNNER_TEMP/plan.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ "$code" -ne 0 ] && [ "$code" -ne 10 ]; then
+            cat "$RUNNER_TEMP/plan.json"
+            echo "::error::upstream sync detection failed with exit code $code"
+            exit "$code"
+          fi
+          node -e '
+            const fs = require("fs")
+            const plan = JSON.parse(fs.readFileSync(process.argv[1], "utf8"))
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `status=${plan.status}\ntag=${plan.tag ?? ""}\n`)
+          ' "$RUNNER_TEMP/plan.json"
+
+  prepare:
+    name: prepare sync branch and pull request
+    needs: detect
+    if: needs.detect.outputs.status == 'sync' && !inputs.dry_run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - name: Require the default branch
+        run: test "$GITHUB_REF" = "refs/heads/community/linux-desktop"
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '26.13.1'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Configure the bot identity
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+      - id: apply
+        name: Prepare the sync branch
+        run: |
+          set +e
+          pnpm exec tsx scripts/sync-community-upstream.ts apply \
+            --tag "${{ needs.detect.outputs.tag }}" \
+            --report "$RUNNER_TEMP/report.md" > "$RUNNER_TEMP/apply.log"
+          code=$?
+          set -e
+          echo "status=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" -ne 0 ]; then
+            cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+            cat "$RUNNER_TEMP/apply.log"
+            echo "::error::upstream sync could not prepare ${{ needs.detect.outputs.tag }}; see the job summary for the manual steps"
+            exit 1
+          fi
+      - name: Push the sync branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          branch="sync/upstream-${{ needs.detect.outputs.tag }}"
+          if git show-ref --verify --quiet "refs/heads/$branch"; then
+            git push "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" "refs/heads/$branch"
+          else
+            echo "The sync branch already exists remotely; leaving it untouched."
+          fi
+      - name: Create or update the pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          branch="sync/upstream-${{ needs.detect.outputs.tag }}"
+          gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty' > "$RUNNER_TEMP/pr.txt"
+          if [ -s "$RUNNER_TEMP/pr.txt" ]; then
+            gh pr edit "$(cat "$RUNNER_TEMP/pr.txt")" --body-file "$RUNNER_TEMP/report.md"
+          else
+            gh pr create --base community/linux-desktop --head "$branch" \
+              --title "chore(community): follow upstream ${{ needs.detect.outputs.tag }}" \
+              --body-file "$RUNNER_TEMP/report.md"
+          fi
+      - name: Dispatch Community CI on the sync branch
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run community-ci.yml --ref "sync/upstream-${{ needs.detect.outputs.tag }}"
+      - name: Publish the sync report
+        if: always() && steps.apply.outcome == 'success'
+        run: cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"

@@ -62,6 +62,24 @@ The Linux titlebar is a shell-owned document, separate from the unchanged Web wo
 
 The upstream automatic lanes listed below are disabled because their jobs target runners and credentials this fork does not operate. Their `on:` blocks are reduced to `workflow_dispatch` in `ci.yml`, `ci-windows.yml`, `ci-python.yml`, `ci-master.yml`, `release.yml`, `release-vendor.yml`, `sandbox.yml`, `e2e.yml`, and `build-preview-cloudflare.yml`, and the trigger comments are updated to match; their jobs and steps remain the upstream definitions, so re-enabling a lane is a one-block change. `scripts/ci-workflow.spec.ts` pins the disabled event sets, and `scripts/community-ci-workflow.spec.ts` owns the community lane. After syncing upstream, reapply these trigger changes and re-run both specs; `verify-community-upstream` protects only the five upstream trees, not `.github/`.
 
+### Upstream release sync
+
+`.github/workflows/upstream-sync.yml` runs daily at 03:17 UTC and on manual dispatch. It reads the upstream tag list without a token, keeps only `dsh-v<semver>` tags, selects the highest by semver, and never follows upstream `master` or a commit. With no newer tag the read-only `detect` job ends the run: no branch, no pull request, no issue, no failure.
+
+With a newer tag the `prepare` job merges that tag on a long-lived `sync/upstream-<tag>` branch, rewrites the pinned release and the five tree fingerprints in `scripts/verify-community-upstream.ts` and its pinned spec, updates the four version mentions in this file, and opens or updates one pull request against `community/linux-desktop`. It also asserts that the fork survived the merge: the Community CI triggers, the disabled upstream triggers, the Linux Desktop entry points, and the Node.js 26.13.1 primary runtime pin. The job never merges, never pushes `community/linux-desktop`, and never creates a tag; merging the pull request stays a human decision.
+
+Run it by hand with `gh workflow run upstream-sync.yml -f tag=dsh-vX` (omit `tag` to follow the newest release, add `-f dry_run=true` to prepare and discard). The local equivalent is:
+
+```sh
+git fetch --filter=blob:none --no-tags https://github.com/deepseek-ai/deepseek-harness.git +refs/tags/dsh-vX:refs/tags/dsh-vX
+pnpm exec tsx scripts/sync-community-upstream.ts apply --tag dsh-vX
+pnpm run verify-community-upstream
+```
+
+A merge conflict, a `patchedDependencies` version drift, a lockfile change outside `pnpm-lock.yaml`, or any change to the five protected trees stops the job with exit code 20, 21, or 22 and lists the affected paths plus the commands to resolve them in the run summary. Resolve conflicts on the sync branch by hand and run `apply --tag dsh-vX` again; the script rewrites the pinned baseline on top of your merge commit and leaves that commit intact.
+
+A pull request created with `secrets.GITHUB_TOKEN` does not trigger other workflows, so the job dispatches `Community CI` onto the sync branch explicitly. Confirm that `community checks passed` is attached to the pull request head before merging. Repository Issues are disabled, so a failure is visible only in the failed run and its summary.
+
 ### Build
 
 From the repository root:
@@ -132,6 +150,24 @@ Linux 标题栏是壳自有的文档，与独立 WebContentsView 中原样的 We
 `.github/workflows/community-ci.yml` 在每次推送到 `community/linux-desktop`、以其为目标的拉取请求以及手动触发时运行。五个托管 `ubuntu-24.04` 任务分别覆盖上游边界、静态与文档门禁、构建、lint 与重复代码检查，以及 Desktop 测试；`community checks passed` 聚合任务就是唯一必需的检查。工作流固定 Node.js 26.13.1，并使用 `packageManager` 指定的仓库 pnpm 版本，不依赖自建 runner 标签或仓库密钥。
 
 下列上游自动流水线已关闭，因为它们的任务依赖本分叉不运营的 runner 和凭证。在 `ci.yml`、`ci-windows.yml`、`ci-python.yml`、`ci-master.yml`、`release.yml`、`release-vendor.yml`、`sandbox.yml`、`e2e.yml` 和 `build-preview-cloudflare.yml` 中把 `on:` 块缩减为 `workflow_dispatch`，并同步更新触发器说明；其 jobs 与 steps 仍保持上游定义，重新启用某条流水线只需改回一个块。`scripts/ci-workflow.spec.ts` 固定已关闭的事件集合，`scripts/community-ci-workflow.spec.ts` 负责社区流水线。同步上游后必须重新应用这些触发器改动并重跑两个 spec；`verify-community-upstream` 只保护五棵上游树，不保护 `.github/`。
+
+### 上游发布同步
+
+`.github/workflows/upstream-sync.yml` 每天 UTC 03:17 和手动触发时运行。它不需要 token 就能读取上游标签列表，只保留 `dsh-v<semver>` 形式的发布标签，按语义化版本选出最新者，绝不跟随上游 `master` 或某个提交。没有更新的标签时，只读的 `detect` 任务直接结束：不建分支、不建 PR、不开 Issue、不产生失败。
+
+有更新的标签时，`prepare` 任务在长期同步分支 `sync/upstream-<tag>` 上合并该标签，改写 `scripts/verify-community-upstream.ts` 及其固定断言 spec 中的发布版本与五棵树指纹，更新本文件中的四处版本号，并对 `community/linux-desktop` 建立或更新唯一一个 PR。它同时断言分叉的关键不变量在合并后仍在：Community CI 触发器、被关闭的上游触发器、Linux Desktop 入口，以及 Node.js 26.13.1 主运行时锁定。任务不合并、不推送 `community/linux-desktop`、不打标签；合并 PR 始终是人的决定。
+
+手动运行：`gh workflow run upstream-sync.yml -f tag=dsh-vX`（省略 `tag` 跟随最新发布，加 `-f dry_run=true` 只准备后丢弃）。本地等价命令：
+
+```sh
+git fetch --filter=blob:none --no-tags https://github.com/deepseek-ai/deepseek-harness.git +refs/tags/dsh-vX:refs/tags/dsh-vX
+pnpm exec tsx scripts/sync-community-upstream.ts apply --tag dsh-vX
+pnpm run verify-community-upstream
+```
+
+合并冲突、`patchedDependencies` 版本漂移、`pnpm-lock.yaml` 之外的 lockfile 改动，或五棵受保护树的任何偏移，都会让任务以退出码 20、21 或 22 停止，并在运行摘要中列出受影响路径和处理命令。冲突需要在同步分支上人工解决，然后再次运行 `apply --tag dsh-vX`；脚本会在你的合并提交之上改写固定基线，不改写该提交。
+
+用 `secrets.GITHUB_TOKEN` 创建的 PR 不会触发其它工作流，因此任务会显式把 `Community CI` 派发到同步分支。合并前确认 `community checks passed` 已挂到 PR 的 head 上。仓库已关闭 Issues，失败只在失败的运行及其摘要中可见。
 
 ### 构建
 
