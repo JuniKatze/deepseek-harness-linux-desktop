@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-11-27-debian-acceptance-boundaries.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-11-27-debian-acceptance-boundaries.md
+/agent-note-debian-acceptance-and-support-boundaries:
+  en: b41ee325d67767fd
+  zh: 739232dc42bb4286
+/agent-note-debian-acceptance-and-support-boundaries/problem:
+  en: e8fcaedc9d225b01
+  zh: 0c6b04d218d6d969
+/agent-note-debian-acceptance-and-support-boundaries/decision:
+  en: afd3ffecb99588ca
+  zh: 7e71e07f394055c0
+/agent-note-debian-acceptance-and-support-boundaries/alternatives-considered:
+  en: 96fc15f14cb5e356
+  zh: 8e07d3ebfee43015
+/agent-note-debian-acceptance-and-support-boundaries/consequences:
+  en: 91b8b6a90fcdaa1d
+  zh: dd1aa8e7d8363f44
+/agent-note-debian-acceptance-and-support-boundaries/testing:
+  en: 3308a37d00678836
+  zh: 746579a5b506d4d7

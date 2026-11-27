@@ -1,0 +1,15 @@
+{
+  "$comment": "Lintian policy for the community Debian package. Suppressed tags are documented Electron packaging facts; allowed errors are the ones the acceptance run reports without failing. Any other error tag fails verify-package --lintian so a new defect cannot hide behind this file.",
+  "suppressedTags": [
+    { "tag": "dir-or-file-in-opt", "reason": "Electron requires its resources beside the executable; /opt is the packaged location electron-builder uses for every target." },
+    { "tag": "no-manual-page", "reason": "The application is a GUI shell with no command-line interface of its own." },
+    { "tag": "embedded-library", "reason": "The bundle ships Chromium and its libraries inside Electron; splitting them is not possible for an Electron application." },
+    { "tag": "application-in-library-section", "reason": "The package is classified as devel by electron-builder's packageCategory; the section names the audience, not a shared library." },
+    { "tag": "package-contains-vcs-control-file", "reason": "The bundled runtime and node_modules trees may carry upstream control files; packaging must not rewrite first-party bytes." },
+    { "tag": "package-contains-timestamped-changelog", "reason": "fpm writes the gzip timestamp; regenerating it would make package bytes depend on the packaging clock." }
+  ],
+  "allowedErrors": [
+    { "tag": "custom-library-search-path", "reason": "Electron's own RPATH points at its bundled frameworks in the same directory." },
+    { "tag": "shared-library-lacks-prerequisites", "reason": "Electron ships its libraries alongside the executable and resolves them through its own search path." }
+  ]
+}

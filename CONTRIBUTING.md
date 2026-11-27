@@ -2,22 +2,26 @@
 
 English | [中文](CONTRIBUTING.zh.md)
 
-Thank you for your interest in contributing to DeepSeek Harness!
+## Contributing to this fork
 
-We deeply believe in the power of open source communities, and that belief has shaped this project from the very beginning.
+This repository is a community fork of [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) that publishes an unofficial Debian Linux desktop package. It is not the upstream project, and it is not affiliated with, endorsed by, or supported by DeepSeek. The upstream project's GitHub Discussions do not exist on this fork and are not a support channel here.
 
-DeepSeek Harness is still at an early stage and under active development. We are sorry that we cannot accept external pull requests at the moment. However, contributing code to this repository is far from the only way to help. There are many other ways to get involved:
+- **Questions and defects.** Read [SUPPORT.md](SUPPORT.md) first, then use the Linux issue templates. Report security problems privately as described in [SECURITY.md](SECURITY.md); never in a public issue.
+- **Pull requests.** This fork reviews changes to fork-owned paths only: `apps/desktop/`, `.github/`, `scripts/`, and documentation such as `COMMUNITY-LINUX.md`. The five upstream trees (`packages/`, `vendor/`, `apps/cli/`, `apps/web/`, `apps/desktop-host/`) stay byte-identical to the pinned release, so plugin and core fixes belong upstream. The boundaries are recorded in [Community support boundaries](COMMUNITY-LINUX.md#community-support-boundaries).
+- **Checks.** A change must keep `pnpm run verify-community-upstream`, the Desktop tests, and the static gates green. Packaging changes also run the manual `Accept Debian package` workflow on Debian 12 and 13 before a release.
+- **Releases.** Only the workflow in [COMMUNITY-LINUX.md](COMMUNITY-LINUX.md#release-and-verification) publishes a package. Do not upload artifacts or move tags by hand.
 
-- Identify and report issues or bugs in GitHub Discussions:
-  - Upvote discussions that you would like to bring to the team's attention. We are a very small team and may not be able to reply to every post, but we monitor them and consider them when allocating resources.
-- Contribute to the ecosystem:
-  - Create a plugin that excites you and share it with others:
-    - Associate your GitHub project with the `dsh-plugin` topic to help others discover your plugin.
-  - Write blog posts and how-to guides about DeepSeek Harness.
-  - Answer questions and help other members of the community.
+## Upstream project notice
 
-DeepSeek Harness is designed to be deeply customizable. We do not believe that packages in the official repository are inherently more important than packages created by the community. You may consider this repository an idea, an official showcase, and a source of inspiration, but not a mandate from us.
+DeepSeek Harness is still at an early stage and under active development. The upstream project does not accept external pull requests for its own trees, and this fork does not forward them.
 
-We have already seen exciting projects emerge from the community, and we hope to see the ecosystem continue to grow in its own directions.
+There are many other ways to help the ecosystem:
+
+- Report upstream plugin or core defects in the upstream project's own channels.
+- Create a plugin that excites you and share it, tagging the project with the `dsh-plugin` topic so others can find it.
+- Write blog posts and how-to guides about DeepSeek Harness.
+- Answer questions and help other members of the community.
+
+DeepSeek Harness is designed to be deeply customizable. We do not believe that packages in the official repository are inherently more important than packages created by the community. You may consider the upstream repository an idea, an official showcase, and a source of inspiration, but not a mandate from us.
 
 Into the unknown.

@@ -138,6 +138,9 @@ describe('installer preparation preserves application dependencies', () => {
       packageName: 'dsh-desktop-linux',
       compression: 'xz',
     })
+    // The Debian acceptance container cannot start the app without the GBM backend.
+    expect(config.deb.depends).toContain('libgbm1')
+    expect(config.deb.depends).toContain('libasound2 | libasound2t64')
     const trayIcon = config.extraResources.find(resource => resource.to === 'tray.png')
     expect(trayIcon).toBeDefined()
     expect(readFileSync(trayIcon!.from)).toEqual(readFileSync(new URL('../resources/linux-icons/48x48.png', import.meta.url)))

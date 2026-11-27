@@ -1,0 +1,16 @@
+# Review ownership for the community fork. Only fork-owned paths are listed so upstream
+# review rules keep their own meaning and this file never claims upstream code.
+# See COMMUNITY-LINUX.md "Community support boundaries".
+
+/apps/desktop/                      @JuniKatze
+/apps/desktop/tests/                @JuniKatze
+/.github/                           @JuniKatze
+/scripts/accept-debian.ts           @JuniKatze
+/scripts/accept-debian.spec.ts      @JuniKatze
+/scripts/accept-debian.lintian.json @JuniKatze
+/scripts/accept-debian-workflow.spec.ts @JuniKatze
+/COMMUNITY-LINUX.md                 @JuniKatze
+/SUPPORT.md                         @JuniKatze
+/SECURITY.md                        @JuniKatze
+/CONTRIBUTING.md                    @JuniKatze
+/CONTRIBUTING.zh.md                 @JuniKatze

@@ -55,6 +55,7 @@ The Linux titlebar is a shell-owned document, separate from the unchanged Web wo
 - No GUI management of the `dsh` command.
 - Office conversion uses the bundled WASM engine instead of a native LibreOffice engine.
 - Only amd64 is currently packaged.
+- Uninstalling with `dpkg -r` or `dpkg -P` removes the program only: sessions, storage, credentials, attachments, and desktop settings under `$DSH_HOME` and `$XDG_CONFIG_HOME/DSH Linux Desktop` are kept. There is no data purge option.
 
 ### Continuous integration
 
@@ -85,7 +86,29 @@ sudo apt install ./dsh-desktop-linux-<version>-linux-amd64-unsigned.deb
 
 The signature binds the published bytes to the workflow and commit that produced them; it is not a code audit, and the `.deb` payload itself remains unsigned at the dpkg level. A compromised build job could still produce a malicious package that passes these mechanical checks, so review the released commit and the run that produced it.
 
+### Debian acceptance
+
+`.github/workflows/accept-debian.yml` is a manual gate with no automatic trigger; it can also be called by another workflow. It takes one `.deb` from a URL or from a calling run's artifact and checks the control fields and a single Debian archive member set, the payload layout, the nine icon sizes, the desktop entry, tray image, Debian `copyright`, `THIRD_PARTY_NOTICES.md`, the `~` ordering, and lintian against [the checked-in allowlist](scripts/accept-debian.lintian.json). It then extracts the payload outside `/tmp` — the Linux sandbox mounts a tmpfs over `/tmp`, so a payload there is invisible to PTC subprocesses — and boots the installed Host for real PTC evaluation, CLI plugin installation and removal, and Office conversion. Two disposable containers, `debian:12` and `debian:13` on amd64, then install inside the container and run [the acceptance suite](scripts/accept-debian.ts): fresh install, overwrite upgrade over the supplied previous release, uninstall with data-retention assertions, and the stale-process regression.
+
+The same script runs from a terminal: `verify-package`, `extract`, `smoke-installed`, `fresh-install`, `upgrade`, `stale-process`, `uninstall`, and `suite`. The install subcommands need root because `dpkg` changes system state; `smoke-installed` needs a prepared repository (`pnpm install`), because it reuses the packaged-runtime smoke.
+
+Not covered, and not claimed as passing: real tray icon rendering, titlebar drag, double-click maximize, fullscreen transitions, window focus and compositor interaction. Verify those by hand with the checklist below, on a real display.
+
+Manual GUI checklist, unverified by this repository's automation:
+
+- Launch from the application menu; the window opens with the Linux titlebar and the workspace beside it.
+- Drag the titlebar, double-click it to maximize, and toggle fullscreen; the controls match the window state.
+- Switch to another workspace and back; the window keeps its state and the tray entry stays.
+- Close the workspace window; the tray icon stays and reopens the same window without stopping tasks.
+- Quit from the tray while a task runs; the confirmation appears and declining keeps the task running.
+
 The `linux-desktop-v*` tag trigger stays disabled. Enable it only after `desktop-release` has required reviewers, and keep the rule that the tag must point at the commit being released; the same overwrite checks then apply. Manual dispatch is the supported path until that change has been reviewed.
+
+### Version ordering and upgrades
+
+electron-builder writes the semver prerelease separator as Debian `~`: `0.2.3-alpha.2` becomes `0.2.3~alpha.2`. Debian ordering then reads `0.2.3~alpha.2 < 0.2.3`, `0.2.3~alpha.2 < 0.2.3~alpha.10`, `0.2.3~alpha.10 < 0.2.3~rc.1`, and `0.2.2~rc.3 < 0.2.3~alpha.1`. Numeric runs compare numerically, so `alpha.10` sorts after `alpha.2`; a hyphen would make the suffix a Debian revision instead, putting `0.2.3-alpha.2` above `0.2.3`, which is why the acceptance script rejects a hyphenated `Version` and `dpkg --compare-versions` asserts each pair.
+
+`dpkg` replaces files but never ends a running application. A window left open during the install keeps executing the replaced binary and the replaced `app.asar`; its Host protocol can then disagree with the runtime the package now contains, and code execution fails with errors that name neither the installation nor the version. The shell has no in-app guard for this state yet, so the acceptance script is the detector: it reads `/proc` without writing to it, reports the stale process and the restart it needs, and fails instead of passing. It never signals a process it did not start, and it never restarts the application to make the state disappear. Quitting is the user's action: tray menu → Quit, then relaunch.
 
 Rehearse locally without any secret and without uploading:
 
@@ -114,6 +137,13 @@ pnpm run verify-community-upstream
 A merge conflict, a `patchedDependencies` version drift, a lockfile change outside `pnpm-lock.yaml`, or any change to the five protected trees stops the job with exit code 20, 21, or 22 and lists the affected paths plus the commands to resolve them in the run summary. Resolve conflicts on the sync branch by hand and run `apply --tag dsh-vX` again; the script rewrites the pinned baseline on top of your merge commit and leaves that commit intact.
 
 A pull request created with `secrets.GITHUB_TOKEN` does not trigger other workflows, so the job dispatches `Community CI` onto the sync branch explicitly. Confirm that `community checks passed` is attached to the pull request head before merging. Repository Issues are disabled, so a failure is visible only in the failed run and its summary.
+
+### Community support boundaries
+
+- Accepted change surface: `apps/desktop/**`, `.github/**`, `scripts/**`, `apps/desktop/tests/**`, and root documentation including this file. The five upstream trees stay byte-identical, and plugin or core fixes belong upstream.
+- Support channel: [SUPPORT.md](SUPPORT.md) plus the Linux issue templates. Security reports follow [SECURITY.md](SECURITY.md) and never a public issue.
+- [CODEOWNERS](.github/CODEOWNERS) lists only fork-owned paths, so upstream review rules keep their own meaning and this fork does not claim ownership of upstream code.
+- Repository settings a maintainer must enable by hand, because files in this repository cannot: Issues (without it the templates cannot be filed), Private Vulnerability Reporting (preferred by `SECURITY.md`), branch protection for `community/linux-desktop` requiring the `community checks passed` check, and Dependabot alerts. Discussions stay disabled on purpose; support goes through issues. Pinning third-party Actions to full commit SHAs is recommended but not enforced by any workflow here.
 
 ### Build
 
@@ -179,6 +209,7 @@ Linux 标题栏是壳自有的文档，与独立 WebContentsView 中原样的 We
 - 不在 GUI 中管理 `dsh` 命令。
 - Office 转换使用随包的 WASM 引擎，不提供 Linux 原生 LibreOffice 引擎。
 - 当前只打包 amd64。
+- 用 `dpkg -r` 或 `dpkg -P` 卸载只移除程序：`$DSH_HOME` 与 `$XDG_CONFIG_HOME/DSH Linux Desktop` 下的会话、storage、凭证、附件和桌面设置都会保留，也不提供清除数据的选项。
 
 ### 持续集成
 
@@ -209,7 +240,29 @@ sudo apt install ./dsh-desktop-linux-<版本>-linux-amd64-unsigned.deb
 
 签名证明的是"这些字节由该工作流从该提交构建并发布"，不是代码审计；`.deb` 载荷本身在 dpkg 层仍未签名。构建任务若被攻陷，仍可能产出通过机械校验的恶意包，因此要复核被发布的提交和产生它的运行。
 
+### Debian 验收
+
+`.github/workflows/accept-debian.yml` 是手动门禁，没有自动触发器，也可被其它工作流调用。它从 URL 或调用方运行的 artifact 取得一个 `.deb`，检查控制字段与控制归档成员、载荷布局、九组图标尺寸、desktop 项、托盘图、Debian `copyright`、`THIRD_PARTY_NOTICES.md`、`~` 版本排序，并按[随仓库的允许清单](scripts/accept-debian.lintian.json)运行 lintian。随后它把载荷解包到 `/tmp` 之外（Linux 沙箱会给 `/tmp` 挂 tmpfs，放在那里的载荷对 PTC 子进程不可见），启动安装后的 Host 做真实 PTC 求值、CLI 插件安装与移除、Office 转换。两个一次性容器 `debian:12` 与 `debian:13`（amd64）随后在容器内安装，并运行[验收套件](scripts/accept-debian.ts)：全新安装、用给定上一版本覆盖升级、带数据保留断言的卸载，以及旧进程回归。
+
+同一脚本可在终端直接使用：`verify-package`、`extract`、`smoke-installed`、`fresh-install`、`upgrade`、`stale-process`、`uninstall`、`suite`。安装类子命令需要 root，因为 `dpkg` 会改动系统状态；`smoke-installed` 需要已准备好的仓库（`pnpm install`），因为它复用打包运行时冒烟。
+
+以下内容不在覆盖范围，也不会被声称通过：真实托盘图标渲染、标题栏拖拽、双击最大化、全屏切换、窗口焦点与合成器交互。请在真实显示环境按下面的清单人工验收。
+
+人工 GUI 清单（本仓库自动化未验证）：
+
+- 从应用菜单启动；窗口带 Linux 标题栏打开，旁边是工作区。
+- 拖拽标题栏、双击最大化、切换全屏；控件与窗口状态一致。
+- 切到其它工作区再回来；窗口保持状态，托盘项仍在。
+- 关闭工作区窗口；托盘图标仍在，可重新打开同一窗口而不中断任务。
+- 任务运行时从托盘退出；出现确认提示，取消后任务继续运行。
+
 `linux-desktop-v*` tag 触发保持关闭。只有在 `desktop-release` 配好必需审批者、并保留"tag 必须指向本次提交"的规则之后才能启用；届时防覆盖检查同样生效。在该改动通过评审之前，手动触发是唯一受支持的方式。
+
+### 版本排序与升级
+
+electron-builder 把 semver 的预发布分隔符写成 Debian 的 `~`：`0.2.3-alpha.2` 变成 `0.2.3~alpha.2`。Debian 的排序因此是 `0.2.3~alpha.2 < 0.2.3`、`0.2.3~alpha.2 < 0.2.3~alpha.10`、`0.2.3~alpha.10 < 0.2.3~rc.1`、`0.2.2~rc.3 < 0.2.3~alpha.1`。数字段按数值比较，所以 `alpha.10` 排在 `alpha.2` 之后；若写成连字符，后缀会变成 Debian revision，`0.2.3-alpha.2` 反而高于 `0.2.3`——这正是验收脚本拒绝带连字符的 `Version`，并用 `dpkg --compare-versions` 逐对断言的原因。
+
+`dpkg` 只替换文件，从不结束正在运行的应用。安装时仍打开的窗口会继续执行被替换的二进制与被替换的 `app.asar`；它的 Host 协议可能与安装包现在包含的运行时不一致，随后代码执行失败，报错既不提安装也不提版本。外壳目前没有针对该状态的内置守卫，因此由验收脚本承担检测：只读 `/proc`，报告旧进程及其需要的重启，并以失败而不是通过结束检查。它不会向任何非自己启动的进程发送信号，也不会用自动重启掩盖该状态。退出是用户自己的动作：托盘菜单 → 退出，然后重新启动。
 
 无需任何 secret、也不上传的本地演练：
 
@@ -238,6 +291,13 @@ pnpm run verify-community-upstream
 合并冲突、`patchedDependencies` 版本漂移、`pnpm-lock.yaml` 之外的 lockfile 改动，或五棵受保护树的任何偏移，都会让任务以退出码 20、21 或 22 停止，并在运行摘要中列出受影响路径和处理命令。冲突需要在同步分支上人工解决，然后再次运行 `apply --tag dsh-vX`；脚本会在你的合并提交之上改写固定基线，不改写该提交。
 
 用 `secrets.GITHUB_TOKEN` 创建的 PR 不会触发其它工作流，因此任务会显式把 `Community CI` 派发到同步分支。合并前确认 `community checks passed` 已挂到 PR 的 head 上。仓库已关闭 Issues，失败只在失败的运行及其摘要中可见。
+
+### 社区支持边界
+
+- 接受的改动范围：`apps/desktop/**`、`.github/**`、`scripts/**`、`apps/desktop/tests/**`，以及包括本文件在内的根目录文档。五棵上游树保持逐字节一致，插件与核心修复属于上游。
+- 支持入口：[SUPPORT.md](SUPPORT.md) 与 Linux Issue 模板。安全问题遵循 [SECURITY.md](SECURITY.md)，绝不使用公开 Issue。
+- [CODEOWNERS](.github/CODEOWNERS) 只列分叉自有路径，因此上游评审规则保持原意，本分叉不声称拥有上游代码。
+- 需要维护者手工开启的仓库设置（仓库文件无法开启）：Issues（不开启则模板无法提交）、私密漏洞报告（`SECURITY.md` 首选）、为 `community/linux-desktop` 配置要求 `community checks passed` 的分支保护，以及 Dependabot 告警。Discussions 有意保持关闭，支持走 Issue。建议把第三方 Action 固定到完整提交 SHA，但本仓库的工作流尚未强制。
 
 ### 构建
 

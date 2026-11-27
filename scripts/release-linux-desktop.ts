@@ -23,6 +23,8 @@ const REQUIRED_DEPENDS: readonly (readonly [string, string])[] = [
   ['libatspi2.0-0', 'libatspi2.0-0t64'],
   ['libasound2', 'libasound2t64'],
 ]
+// Libraries with one package name on both Debian releases this fork supports.
+const REQUIRED_SINGLE_DEPENDS: readonly string[] = ['libgbm1']
 const REQUIRED_STAGES = ['linux-package', 'runtime:smoke', 'smoke-packaged-runtime'] as const
 const RELEASE_SUITE_FILES = ['SHA256SUMS', 'build-record.json', 'release-notes.md', 'THIRD_PARTY_NOTICES.md'] as const
 const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/
@@ -518,6 +520,9 @@ export function validateDebianControl(fields: ReadonlyMap<string, string>, versi
       problems.push(`Depends 缺少 ${traditional} | ${t64} 备选组`)
     }
   }
+  for (const name of REQUIRED_SINGLE_DEPENDS) {
+    if (!groups.some(group => group.includes(name))) problems.push(`Depends 缺少 ${name}`)
+  }
   return problems
 }
 
@@ -525,7 +530,12 @@ function describeRecordedValue(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value)
 }
 
-function contentPaths(stdout: string): string[] {
+/**
+ * Split `dpkg-deb --contents` output into the payload paths it lists.
+ * @param stdout - Raw `dpkg-deb --contents` output.
+ * @returns Payload paths as listed, without link targets.
+ */
+export function debianContentPaths(stdout: string): string[] {
   const paths: string[] = []
   for (const line of stdout.split('\n')) {
     const start = line.indexOf('./')
@@ -543,7 +553,7 @@ function contentPaths(stdout: string): string[] {
  */
 export function validateDebianContents(stdout: string): string[] {
   const problems: string[] = []
-  const paths = contentPaths(stdout)
+  const paths = debianContentPaths(stdout)
   if (paths.length === 0) return ['dpkg-deb --contents 输出为空']
   if (!paths.includes('./usr/share/applications/dsh-linux-desktop.desktop')) {
     problems.push('缺少 ./usr/share/applications/dsh-linux-desktop.desktop')

@@ -1,1 +1,11 @@
 blank_issues_enabled: false
+contact_links:
+  - name: Supported systems and help request checklist
+    url: https://github.com/JuniKatze/deepseek-harness-linux-desktop/blob/community/linux-desktop/SUPPORT.md
+    about: What this fork supports, what to collect before asking, and why an upgrade needs a full quit.
+  - name: Report a security vulnerability privately
+    url: https://github.com/JuniKatze/deepseek-harness-linux-desktop/blob/community/linux-desktop/SECURITY.md
+    about: Never report vulnerabilities in a public issue; follow the private channel described here.
+  - name: Download releases
+    url: https://github.com/JuniKatze/deepseek-harness-linux-desktop/releases
+    about: Published packages, checksums, and signatures.

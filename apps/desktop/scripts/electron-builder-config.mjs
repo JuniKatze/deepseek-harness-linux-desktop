@@ -35,6 +35,7 @@ import {
   writeMacOSAppUpdateConfig,
 } from './macos-app-update-config.mjs'
 import { LINUX_DESKTOP_DISTRIBUTION } from '../src/desktop-distribution.mjs'
+import { installDebianDocFiles, readDebianDocSources } from './debian-doc-files.mjs'
 
 /**
  * Create electron-builder configuration from one release environment.
@@ -246,6 +247,16 @@ export function createElectronBuilderConfig(
       verifyMacOSSignatureAfterSign(context, macOSSigning ?? resolveMacOSSigningEnvironment(env))
     },
     artifactBuildCompleted: artifact => {
+      if (packagesLinux) {
+        // fpm writes no documentation payload; add the Debian copyright file and its third-party inventory.
+        if (artifact.file.endsWith('.deb')) {
+          installDebianDocFiles({
+            deb: artifact.file,
+            ...readDebianDocSources(fileURLToPath(new URL('../../../', import.meta.url))),
+          })
+        }
+        return
+      }
       if (unsigned || !artifact.file.endsWith('.dmg')) return
       if (skipNotarization) {
         verifyMacOSDiskImageSignature(artifact.file, macOSSigning ?? resolveMacOSSigningEnvironment(env))
@@ -301,6 +312,8 @@ export function createElectronBuilderConfig(
         'libuuid1',
         'libsecret-1-0',
         'libasound2 | libasound2t64',
+        // Electron's GBM surface backend; the Debian acceptance container proved the app cannot start without it.
+        'libgbm1',
       ],
       recommends: ['bubblewrap', 'zenity | kdialog'],
     },

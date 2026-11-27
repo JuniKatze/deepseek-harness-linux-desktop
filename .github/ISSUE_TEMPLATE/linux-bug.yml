@@ -1,0 +1,108 @@
+name: Linux Desktop bug
+description: Report a defect in the community Debian package for DSH Linux Desktop
+title: '[linux] '
+type: Bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read [SUPPORT.md](https://github.com/JuniKatze/deepseek-harness-linux-desktop/blob/community/linux-desktop/SUPPORT.md) first. It lists the supported systems and the one step that resolves most upgrade problems: **fully quit the application before and after installing a new `.deb`**.
+
+        Security problems do not belong in an issue; follow [SECURITY.md](https://github.com/JuniKatze/deepseek-harness-linux-desktop/blob/community/linux-desktop/SECURITY.md).
+
+  - type: input
+    id: package-version
+    attributes:
+      label: Package version
+      description: Output of `dpkg-query -W -f='${Version}\n' dsh-desktop-linux`
+      placeholder: 0.2.3~alpha.2
+    validations:
+      required: true
+
+  - type: dropdown
+    id: debian-release
+    attributes:
+      label: Debian release
+      options:
+        - Debian 12 (bookworm)
+        - Debian 13 (trixie)
+        - Another release (unsupported)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: installation
+    attributes:
+      label: How this copy was installed
+      options:
+        - Fresh install of this version
+        - Upgrade over a previous version
+        - Not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: restarted
+    attributes:
+      label: Was the application fully quit before and after that install or upgrade?
+      description: A window left open during `dpkg -i` keeps running the replaced files, which produces unrelated-looking failures.
+      options:
+        - Yes, fully quit and relaunched
+        - No, it was still running
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Smallest steps that reproduce the defect, including any window, dialog, or command used.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and actual behavior
+      description: What you expected, what happened instead, and any error text verbatim.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Output from the terminal that started the app, or `journalctl --user -n 200 --no-pager`. Remove tokens and personal data.
+      render: text
+    validations:
+      required: false
+
+  - type: input
+    id: dpkg-fields
+    attributes:
+      label: Package metadata
+      description: Output of `dpkg-deb -f <the .deb> Package Version Architecture Depends`
+      placeholder: Package: dsh-desktop-linux Version: 0.2.3~alpha.2 Architecture: amd64 Depends: ...
+    validations:
+      required: false
+
+  - type: textarea
+    id: plugins
+    attributes:
+      label: External plugins
+      description: List third-party plugins installed in the Linux Desktop profile, or write "none".
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Before submitting
+      options:
+        - label: This is not a security report.
+          required: true
+        - label: I searched existing issues for the same defect.
+          required: true
+        - label: This report describes the community Debian package, not an upstream plugin defect.
+          required: true

@@ -1,0 +1,260 @@
+# Manual Debian 12/13 acceptance for one published or candidate `.deb`: metadata, payload,
+# copyright, lintian, `~` ordering, fresh install, overwrite upgrade, uninstall data retention,
+# and the stale-process root cause. No job installs anything on the runner host; every install
+# happens inside a disposable `debian:12` or `debian:13` container.
+#
+# The `stale-process` case needs the previous release's `.deb`. Without it those steps report a
+# skipped notice in the run summary and never report a pass.
+name: Accept Debian package
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Product version the package declares (apps/desktop/package.json)'
+        required: true
+        type: string
+      deb_url:
+        description: 'Direct https URL of the .deb to accept'
+        required: true
+        type: string
+      deb_sha256:
+        description: 'Expected SHA-256 of that .deb'
+        required: true
+        type: string
+      old_deb_url:
+        description: 'Direct https URL of the previous release .deb (enables upgrade and stale-process)'
+        required: false
+        type: string
+        default: ''
+      old_deb_sha256:
+        description: 'Expected SHA-256 of the previous release .deb'
+        required: false
+        type: string
+        default: ''
+  workflow_call:
+    inputs:
+      version:
+        description: 'Product version the package declares'
+        required: true
+        type: string
+      deb-artifact-name:
+        description: 'Artifact of the calling run that carries the .deb'
+        required: true
+        type: string
+      old-deb-artifact-name:
+        description: 'Artifact of the calling run that carries the previous release .deb'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: accept-debian-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  COMMUNITY_NODE_VERSION: '26.13.1'
+  ACCEPT_NODE_VERSION: '24.22.3'
+  DSH_TELEMETRY_DISABLED: '1'
+
+jobs:
+  prepare:
+    name: fetch package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      deb: ${{ steps.paths.outputs.deb }}
+      old-deb: ${{ steps.paths.outputs.old-deb }}
+      version: ${{ inputs.version }}
+    steps:
+      - name: Download the accepted artifact
+        if: ${{ github.event_name == 'workflow_call' && inputs['deb-artifact-name'] != '' }}
+        uses: actions/download-artifact@v8.0.1
+        with:
+          name: ${{ inputs['deb-artifact-name'] }}
+          path: ${{ runner.temp }}/incoming
+      - name: Download the previous artifact
+        if: ${{ github.event_name == 'workflow_call' && inputs['old-deb-artifact-name'] != '' }}
+        uses: actions/download-artifact@v8.0.1
+        with:
+          name: ${{ inputs['old-deb-artifact-name'] }}
+          path: ${{ runner.temp }}/incoming-old
+      - name: Fetch the .deb over https
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        env:
+          DEB_URL: ${{ inputs.deb_url }}
+          DEB_SHA256: ${{ inputs.deb_sha256 }}
+          OLD_DEB_URL: ${{ inputs.old_deb_url }}
+          OLD_DEB_SHA256: ${{ inputs.old_deb_sha256 }}
+        run: |
+          set -euo pipefail
+          incoming="$RUNNER_TEMP/incoming"
+          mkdir -p "$incoming" "$RUNNER_TEMP/incoming-old"
+          curl --fail --silent --show-error --location --output "$incoming/package.deb" "$DEB_URL"
+          printf '%s  %s\n' "$DEB_SHA256" "$incoming/package.deb" | sha256sum --check --strict -
+          if [ -n "$OLD_DEB_URL" ]; then
+            curl --fail --silent --show-error --location --output "$RUNNER_TEMP/incoming-old/package.deb" "$OLD_DEB_URL"
+            printf '%s  %s\n' "$OLD_DEB_SHA256" "$RUNNER_TEMP/incoming-old/package.deb" | sha256sum --check --strict -
+          fi
+      - name: Locate the single .deb of each input
+        id: paths
+        run: |
+          set -euo pipefail
+          locate() {
+            local directory="$1"
+            [ -d "$directory" ] || return 1
+            find "$directory" -maxdepth 2 -type f -name '*.deb' | sort
+          }
+          deb="$(locate "$RUNNER_TEMP/incoming" || true)"
+          if [ "$(printf '%s' "$deb" | grep -c . || true)" != "1" ]; then
+            echo "::error::expected exactly one .deb in the accepted input, found: ${deb:-none}"
+            exit 1
+          fi
+          old="$(locate "$RUNNER_TEMP/incoming-old" || true)"
+          if [ -n "$old" ] && [ "$(printf '%s' "$old" | grep -c . || true)" != "1" ]; then
+            echo "::error::expected at most one .deb in the previous input, found: $old"
+            exit 1
+          fi
+          printf 'deb=%s\n' "$deb" >> "$GITHUB_OUTPUT"
+          printf 'old-deb=%s\n' "${old:-}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: accept-debian-inputs-${{ github.run_id }}
+          path: ${{ runner.temp }}/incoming*
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+
+  verify:
+    name: verify package and runtime
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: ${{ env.COMMUNITY_NODE_VERSION }}
+          cache: pnpm
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: accept-debian-inputs-${{ github.run_id }}
+          path: ${{ runner.temp }}/inputs
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install lintian and the packaged runtime's system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends lintian \
+            libgtk-3-0t64 libnotify4t64 libnss3 libxss1 libxtst6 xdg-utils \
+            libatspi2.0-0t64 libuuid1 libsecret-1-0 libasound2t64 libgbm1
+      - name: Verify metadata, payload, copyright, ordering, and lintian
+        env:
+          DEB: ${{ needs.prepare.outputs.deb }}
+          ACCEPT_VERSION: ${{ needs.prepare.outputs.version }}
+        run: pnpm exec tsx scripts/accept-debian.ts verify-package --deb "$DEB" --expect-version "$ACCEPT_VERSION" --lintian
+      - name: Extract the payload and boot Host, PTC, plugins, and Office from it
+        env:
+          DEB: ${{ needs.prepare.outputs.deb }}
+          ACCEPT_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          prefix="$(pnpm exec tsx scripts/accept-debian.ts extract --deb "$DEB" --to "$RUNNER_TEMP/payload" | sed -n 's/^accept-debian: extracted .* to //p')"
+          pnpm exec tsx scripts/accept-debian.ts smoke-installed --prefix "$prefix" --expect-version "$ACCEPT_VERSION"
+
+  install:
+    name: debian ${{ matrix.debian }} install, upgrade, uninstall
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        debian: ['12', '13']
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: accept-debian-inputs-${{ github.run_id }}
+          path: ${{ runner.temp }}/inputs
+      - name: Run the acceptance suite inside debian:${{ matrix.debian }}
+        env:
+          IMAGE: debian:${{ matrix.debian }}
+          INPUTS: ${{ runner.temp }}/inputs
+          WORKSPACE: ${{ github.workspace }}
+          ACCEPT_VERSION: ${{ needs.prepare.outputs.version }}
+          OLD_DEB: ${{ needs.prepare.outputs.old-deb }}
+        run: |
+          set -euo pipefail
+          # No privileged mode, no host PID namespace, no process from the runner host: the
+          # container owns every package and process this run inspects.
+          old_relative=""
+          if [ -n "$OLD_DEB" ]; then
+            old_relative="${OLD_DEB#"$INPUTS"/}"
+          fi
+          docker run --rm \
+            --volume "$WORKSPACE:/w:ro" \
+            --volume "$INPUTS:/in:ro" \
+            --env ACCEPT_VERSION="$ACCEPT_VERSION" \
+            --env ACCEPT_NODE_VERSION="$ACCEPT_NODE_VERSION" \
+            --env OLD_DEB_PATH="/in/$old_relative" \
+            --workdir /w \
+            "$IMAGE" bash -lc '
+              set -euo pipefail
+              apt-get update
+              apt-get install --yes --no-install-recommends ca-certificates curl xz-utils dpkg lintian
+              version="$ACCEPT_NODE_VERSION"
+              curl --fail --silent --show-error --location --remote-name "https://nodejs.org/dist/v${version}/node-v${version}-linux-x64.tar.xz"
+              curl --fail --silent --show-error --location --remote-name "https://nodejs.org/dist/v${version}/SHASUMS256.txt"
+              grep " node-v${version}-linux-x64.tar.xz\$" SHASUMS256.txt | sha256sum --check --strict -
+              tar -xJf "node-v${version}-linux-x64.tar.xz" -C /usr/local --strip-components=1
+              deb="$(find /in -maxdepth 2 -type f -name 'dsh-desktop-linux-*-unsigned.deb' | head -n1)"
+              test -n "$deb"
+              # Let apt resolve the package's Depends alternatives for this Debian release, then
+              # return to a clean system so the suite performs its own fresh install.
+              apt-get install --yes --no-install-recommends "$deb"
+              dpkg --purge dsh-desktop-linux
+              old=""
+              if [ -n "${OLD_DEB_PATH:-}" ] && [ -f "$OLD_DEB_PATH" ]; then
+                old="$OLD_DEB_PATH"
+              fi
+              args=(--deb "$deb" --expect-version "$ACCEPT_VERSION" --home /root)
+              if [ -n "$old" ]; then
+                args+=(--old-deb "$old")
+              fi
+              node /w/scripts/accept-debian.ts suite "${args[@]}"
+            '
+      - name: Report the skipped upgrade case
+        if: ${{ needs.prepare.outputs['old-deb'] == '' }}
+        run: |
+          echo "::notice title=Upgrade and stale-process skipped::No previous release .deb was supplied. Provide old_deb_url/old_deb_sha256 (or old-deb-artifact-name) to cover the overwrite upgrade and the stale-process regression; this run does not claim those checks passed."
+
+  summary:
+    name: acceptance summary
+    needs: [verify, install]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every acceptance job to succeed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          node -e '
+            const results = JSON.parse(process.env.NEEDS)
+            const failed = Object.entries(results).filter(([, job]) => job.result !== "success")
+            if (failed.length !== 0) {
+              console.error(failed.map(([name, job]) => `${name}: ${job.result}`).join("\n"))
+              process.exit(1)
+            }
+            console.log("every acceptance job succeeded")
+          '

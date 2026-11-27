@@ -158,7 +158,9 @@ const reviewedPull = (labels) => ({
 
 test('keeps only Bug, Feature, and Task Issue templates with used frontmatter', () => {
   const directory = new URL('../ISSUE_TEMPLATE/', import.meta.url)
-  assert.deepEqual(readdirSync(directory).sort(), ['bug.md', 'config.yml', 'feature.md', 'task.md'])
+  assert.deepEqual(readdirSync(directory).sort(), [
+    'bug.md', 'config.yml', 'feature.md', 'linux-bug.yml', 'linux-feature.yml', 'task.md',
+  ])
 
   for (const file of ['bug.md', 'feature.md', 'task.md']) {
     const source = readFileSync(new URL(file, directory), 'utf8')
@@ -173,10 +175,17 @@ test('keeps only Bug, Feature, and Task Issue templates with used frontmatter', 
     assert.match(source, /<!-- [^\n]+ -->/, file)
     assert.doesNotMatch(source, /<details\b/i, file)
   }
-  assert.equal(
-    readFileSync(new URL('config.yml', directory), 'utf8'),
-    'blank_issues_enabled: false\n',
-  )
+  for (const [file, type] of [['linux-bug.yml', 'Bug'], ['linux-feature.yml', 'Feature']]) {
+    const source = readFileSync(new URL(file, directory), 'utf8')
+    assert.match(source, /^name: .+$/m, file)
+    assert.match(source, /^description: .+$/m, file)
+    assert.match(source, new RegExp(`^type: ${type}$`, 'm'), file)
+    assert.match(source, /^body:$/m, file)
+    assert.doesNotMatch(source, /<details\b/i, file)
+  }
+  const config = readFileSync(new URL('config.yml', directory), 'utf8')
+  assert.match(config, /^blank_issues_enabled: false$/m)
+  for (const target of ['SUPPORT.md', 'SECURITY.md', '/releases']) assert.ok(config.includes(target), target)
 })
 
 test('keeps Feature Issues limited to motivation and behavior', () => {

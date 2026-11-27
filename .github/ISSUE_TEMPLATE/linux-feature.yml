@@ -1,0 +1,57 @@
+name: Linux Desktop feature request
+description: Propose a capability for the community Debian package for DSH Linux Desktop
+title: '[linux] '
+type: Feature
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read [SUPPORT.md](https://github.com/JuniKatze/deepseek-harness-linux-desktop/blob/community/linux-desktop/SUPPORT.md) and the contribution boundaries in [COMMUNITY-LINUX.md](https://github.com/JuniKatze/deepseek-harness-linux-desktop/blob/community/linux-desktop/COMMUNITY-LINUX.md#community-support-boundaries) first. Changes to the plugin tree are out of scope for this fork; they belong upstream.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you cannot do today, and who is affected.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: What the package or application should do instead. Name the workflow, not only the implementation.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Installation, upgrade, or uninstall
+        - Window, tray, titlebar, or desktop entry
+        - Plugins and profile management
+        - Documentation or support material
+        - Build, packaging, or release
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you tried, or why they are insufficient.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Before submitting
+      options:
+        - label: This request targets fork-owned code (Desktop, packaging, workflows, or documentation) rather than the upstream plugin tree.
+          required: true
+        - label: I searched existing issues for the same request.
+          required: true
