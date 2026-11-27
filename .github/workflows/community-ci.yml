@@ -41,6 +41,8 @@ jobs:
     name: docs and static gates
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    env:
+      DSH_GATE_CONCURRENCY: '4'
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -63,6 +65,8 @@ jobs:
     name: build
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      DSH_GATE_CONCURRENCY: '4'
     steps:
       - uses: actions/checkout@v7.0.1
         with:

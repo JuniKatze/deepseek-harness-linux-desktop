@@ -111,6 +111,13 @@ describe('Community CI workflow', () => {
     }
   })
 
+  it('bounds the memory-heavy aggregates to four gate workers', () => {
+    const workflow = loadWorkflow()
+    for (const name of ['static', 'build']) {
+      expect(job(workflow, name).env).toMatchObject({ DSH_GATE_CONCURRENCY: '4' })
+    }
+  })
+
   it('publishes one aggregate check that fails with any required job', () => {
     const workflow = loadWorkflow()
     const aggregate = job(workflow, 'community-checks')
