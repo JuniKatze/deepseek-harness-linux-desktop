@@ -13,12 +13,12 @@ import { desktopProfileName } from '../src/desktop-identity.ts'
 import { createPluginProfile } from '../src/project-manager.ts'
 import type { DesktopRuntimeDescriptor } from '../src/runtime-tree.ts'
 
-const OFFICE_SKILLS = ['office', 'office-docx', 'office-pptx', 'office-xlsx']
+const OFFICE_SKILLS = ['office']
 
 /**
- * Require each bundled Office skill to be listed and loaded with a nonempty body.
+ * Require the bundled `office` skill to be listed and loaded with a nonempty body.
  * @param results - Host probe results; `bytes` is the loaded body length, 0 when unlisted or not loaded.
- * @throws Error listing every result when a bundled Office skill is missing or empty.
+ * @throws Error listing every result when the bundled `office` skill is missing or empty.
  */
 export function assertOfficeSkillsLoadable(results: ReadonlyArray<{ readonly name: string; readonly bytes: number }>): void {
   if (!OFFICE_SKILLS.every(name => results.some(skill => skill.name === name && skill.bytes > 0))) {
@@ -189,11 +189,7 @@ export function apply(ctx) {
     })])
     clearTimeout(timer)
     let hostUrl = ready.url
-    const authenticate = async (url: string): Promise<string> => {
-      const login = await fetch(url, { redirect: 'manual' })
-      return login.headers.getSetCookie().map(value => value.split(';')[0]).join('; ')
-    }
-    let cookie = await authenticate(hostUrl)
+    let cookie = ready.authenticationCookie
     const response = await fetch(new URL('/', hostUrl), { headers: { cookie } })
     if (response.status !== 200 || !(await response.text()).includes('<html')) {
       throw new Error('desktop runtime: packaged frontend smoke failed')
@@ -209,15 +205,14 @@ export function apply(ctx) {
     }
     const waitForInstalled = async (timeoutMs: number): Promise<Response | undefined> => {
       const deadline = Date.now() + timeoutMs
-      let latest: Response | undefined
       while (Date.now() <= deadline) {
-        try {
-          latest = await fetch(new URL('/desktop-smoke-installed', hostUrl), { headers: { cookie } })
-          if (latest.ok) return latest
-          await latest.body?.cancel()
-        } catch {
+        let latest: Response | undefined
+        try { latest = await fetch(new URL('/desktop-smoke-installed', hostUrl), { headers: { cookie } }) }
+        catch (_error) {
           // Host 重启期间监听器可能短暂拒绝连接。
         }
+        if (latest?.ok) return latest
+        await latest?.body?.cancel()
         await new Promise(resolve => setTimeout(resolve, 250))
       }
       return undefined
@@ -230,7 +225,7 @@ export function apply(ctx) {
       host = createHost()
       const restarted = await host.start()
       hostUrl = restarted.url
-      cookie = await authenticate(hostUrl)
+      cookie = restarted.authenticationCookie
       installed = await waitForInstalled(30_000)
     }
     if (installed === undefined || await installed.text() !== 'installed plugin ready') {

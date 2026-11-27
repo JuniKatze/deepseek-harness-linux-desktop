@@ -1,8 +1,7 @@
 /**
  * 固定发布版社区源码校验：只读 index 和工作树，不依赖 tag 对象、网络或构建产物。
- * 更新基线必须显式选择发布版本，同时更新树哈希和 EOF 例外；不跟随分支。
- * whitespace 仍由原始 git diff --cached --check 判定；仅在五树和特定 blob 均精确
- * 一致时，将上游已有的单个 EOF 空行诊断纠正为接受，其他诊断及 Git 失败均保留。
+ * 更新基线必须显式选择发布版本，同时更新五棵树哈希；不跟随分支。
+ * whitespace 仍由原始 git diff --cached --check 判定，任何诊断及 Git 失败均保留。
  */
 
 import { spawnSync } from 'node:child_process'
@@ -10,20 +9,15 @@ import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, readlinkSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
-/** 固定发布版的完整 Git 树及唯一允许的上游 EOF 空行；不接受 CLI 或环境覆盖。 */
+/** 固定发布版的完整 Git 树；不接受 CLI 或环境覆盖。 */
 export const COMMUNITY_UPSTREAM = {
-  release: 'dsh-v0.2.2-rc.3',
+  release: 'dsh-v0.2.3-alpha.2',
   trees: {
-    packages: '9bd05dac849733c1a5538a0af14f3dad99c1e0f9',
-    vendor: '721abc98e443b0d2cff281cd0e900bac05b3bcd4',
-    'apps/cli': 'd0ff23c88f4f18b3e5102921bdff74f5fc99cb3d',
-    'apps/desktop-host': '41cea339d960cb3b285f186e54507579d1b1b1e6',
-    'apps/web': '957d36696ae6cc69f1f4a7ff69228b9825f99b3a',
-  },
-  eof: {
-    path: 'packages/experimental/deepseek-chat-import/src/client/mount.ts',
-    blob: '99e8a44407707c73ed8d9bbdfbefbb808cc895e8',
-    line: 65,
+    packages: '6a604a27f789d72f28a29abadac3616a08d5455d',
+    vendor: '3f08cb1866e2618be54b6a0a468ac64bf171cfd8',
+    'apps/cli': '36cff5b6f3b4137b672f039577673f83d3849210',
+    'apps/desktop-host': 'bb3e88a83da598540522a787c5572e34ca2ffca1',
+    'apps/web': '16e2d400c7bef3c278cd12c733c60177f9714516',
   },
 } as const
 
@@ -104,8 +98,8 @@ function worktreeEntries(root: string, entries: Entry[]): Entry[] {
 /**
  * 校验固定五棵树的 staged 对象、未过滤工作树字节和所有新增未忽略路径，再执行原始 whitespace 检查。
  * @param root - 要校验的仓库根目录；尊重 Git 为当前提交选择的 index。
- * @param expectedTrees - 五棵树的期望哈希，默认固定发布版；隔离测试可注入小型 fixture 的树，不改变 EOF 例外。
- * @returns 0 表示全部通过或仅存在精确上游 EOF 误报，1 表示源码偏移，2 表示 whitespace 或读取失败；均不修改仓库。
+ * @param expectedTrees - 五棵树的期望哈希，默认固定发布版；隔离测试可注入小型 fixture 的树。
+ * @returns 0 表示全部通过，1 表示源码偏移，2 表示 whitespace 或读取失败；均不修改仓库。
  */
 export function verifyCommunityUpstream(root: string, expectedTrees: TreeHashes = COMMUNITY_UPSTREAM.trees): number {
   try {
@@ -133,23 +127,15 @@ export function verifyCommunityUpstream(root: string, expectedTrees: TreeHashes 
       encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' }, maxBuffer: 64 * 1024 * 1024,
     })
     if (check.error !== undefined) throw check.error
-    const { eof } = COMMUNITY_UPSTREAM
-    const exactDiagnostic = `${eof.path}:${eof.line}: new blank line at EOF.\n`
-    if (check.status === 2 && check.stdout === exactDiagnostic && check.stderr === ''
-      && staged.some(entry => entry.path === eof.path && entry.oid === eof.blob && entry.mode === '100644')
-      && working.some(entry => entry.path === eof.path && entry.oid === eof.blob && entry.mode === '100644')) {
-      console.log(`community-upstream：仅接受固定上游 EOF 空行 ${eof.path}:${eof.line}（blob ${eof.blob}）；原始 git diff --cached --check 已执行，其他诊断不豁免。`)
-      return 0
-    }
     if (check.stdout !== '') process.stdout.write(check.stdout)
     if (check.stderr !== '') process.stderr.write(check.stderr)
     if (check.status !== 0) {
-      console.error(`community-upstream：git diff --cached --check 未通过（${String(check.status)}）；不接受其他 whitespace 诊断或执行失败。`)
+      console.error(`community-upstream：git diff --cached --check 未通过（${String(check.status)}）；不接受任何 whitespace 诊断或执行失败。`)
       return 2
     }
     return 0
   } catch (error) {
-    console.error(`community-upstream：校验失败，停止接受 EOF 例外：${error instanceof Error ? error.message : String(error)}`)
+    console.error(`community-upstream：校验失败：${error instanceof Error ? error.message : String(error)}`)
     return 2
   }
 }

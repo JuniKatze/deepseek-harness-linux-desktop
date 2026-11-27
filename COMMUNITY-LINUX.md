@@ -4,7 +4,7 @@
 
 ## English
 
-This repository is a community fork of [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). It adds an unofficial Electron desktop package for Debian Linux. It is not affiliated with, endorsed by, or published by DeepSeek. The current upstream base is the released `dsh-v0.2.2-rc.3` tag; this branch follows released versions, not later commits on upstream `master`.
+This repository is a community fork of [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). It adds an unofficial Electron desktop package for Debian Linux. It is not affiliated with, endorsed by, or published by DeepSeek. The current upstream base is the released `dsh-v0.2.3-alpha.2` tag; this branch follows released versions, not later commits on upstream `master`.
 
 ### Supported system
 
@@ -14,11 +14,11 @@ This repository is a community fork of [DeepSeek Harness](https://github.com/dee
 
 ### Upstream plugin parity
 
-The first-party plugin sources and composition remain exactly those of `dsh-v0.2.2-rc.3`. The [fixed upstream check](scripts/verify-community-upstream.ts) protects the complete `packages/`, `vendor/`, `apps/cli/`, `apps/web/`, and `apps/desktop-host/` trees, including file bytes and Git modes. Linux-specific behavior belongs to Desktop; it must not modify plugin sources or rewrite first-party plugin files during packaging.
+The first-party plugin sources and composition remain exactly those of `dsh-v0.2.3-alpha.2`. The [fixed upstream check](scripts/verify-community-upstream.ts) protects the complete `packages/`, `vendor/`, `apps/cli/`, `apps/web/`, and `apps/desktop-host/` trees, including file bytes and Git modes. Linux-specific behavior belongs to Desktop; it must not modify plugin sources or rewrite first-party plugin files during packaging.
 
 From the repository root, run `pnpm run verify-community-upstream`. The check compares both the index and the working tree with fixed release fingerprints, rejects added source files, and does not fetch a branch or require a local tag object. Ignored build outputs are not source-tree inputs. Advance these fingerprints only when explicitly following another released version.
 
-The whitespace hook still runs the original Git check. It accepts the single EOF blank line already present in the fixed upstream file only after all protected trees and that file match their recorded hashes; every other whitespace diagnostic remains a failure. Do not reformat upstream plugin files to satisfy local checks.
+The whitespace hook still runs the original Git check and fails on any diagnostic. Do not reformat upstream plugin files to satisfy local checks.
 
 ### Package identity
 
@@ -68,7 +68,7 @@ The verified `.deb` is written under `apps/desktop/.desktop-build/targets/linux-
 
 ## 中文说明
 
-本仓库是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的社区分叉，增加非官方 Debian Linux Electron 桌面安装包。它不是 DeepSeek 官方发行，也不代表 DeepSeek 的认可或支持。当前上游基线是已发布的 `dsh-v0.2.2-rc.3` 标签；本分支只跟随发布版本，不同步上游 `master` 上的后续提交。
+本仓库是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的社区分叉，增加非官方 Debian Linux Electron 桌面安装包。它不是 DeepSeek 官方发行，也不代表 DeepSeek 的认可或支持。当前上游基线是已发布的 `dsh-v0.2.3-alpha.2` 标签；本分支只跟随发布版本，不同步上游 `master` 上的后续提交。
 
 ### 支持范围
 
@@ -78,11 +78,11 @@ The verified `.deb` is written under `apps/desktop/.desktop-build/targets/linux-
 
 ### 上游插件一致性
 
-第一方插件源码和组合严格保持为 `dsh-v0.2.2-rc.3`。[固定上游检查](scripts/verify-community-upstream.ts)保护完整的 `packages/`、`vendor/`、`apps/cli/`、`apps/web/` 和 `apps/desktop-host/` 树，包括文件字节与 Git 模式。Linux 专属行为属于 Desktop，不得修改插件源码，也不得在打包时重写第一方插件文件。
+第一方插件源码和组合严格保持为 `dsh-v0.2.3-alpha.2`。[固定上游检查](scripts/verify-community-upstream.ts)保护完整的 `packages/`、`vendor/`、`apps/cli/`、`apps/web/` 和 `apps/desktop-host/` 树，包括文件字节与 Git 模式。Linux 专属行为属于 Desktop，不得修改插件源码，也不得在打包时重写第一方插件文件。
 
 在仓库根运行 `pnpm run verify-community-upstream`。检查同时将 index 和工作树与固定发布指纹比较，拒绝新增源码文件，不拉取分支，也不要求本地存在 tag 对象。被忽略的构建产物不属于源码树输入。只有明确跟进另一个发布版本时，才能更新这些指纹。
 
-空白检查 hook 仍执行原始 Git 检查。只有所有保护树及特定文件均匹配记录哈希时，才接受固定上游文件原有的那一个 EOF 空行；其他空白诊断仍然失败。不要为通过本地检查而重新格式化上游插件文件。
+空白检查 hook 仍执行原始 Git 检查，任何空白诊断都会失败。不要为通过本地检查而重新格式化上游插件文件。
 
 ### 包身份
 
