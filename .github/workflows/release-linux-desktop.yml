@@ -74,9 +74,10 @@ jobs:
       - name: Install packaged-smoke libraries
         run: |
           sudo apt-get update
+          # The packaged PTC smoke needs a workspace-write sandbox backend.
           sudo apt-get install -y --no-install-recommends \
             libgtk-3-0t64 libnotify4 libnss3 libxss1 libxtst6 xdg-utils \
-            libatspi2.0-0t64 libuuid1 libsecret-1-0 libasound2t64 libgbm1
+            libatspi2.0-0t64 libuuid1 libsecret-1-0 libasound2t64 libgbm1 bubblewrap
       - run: pnpm install --frozen-lockfile
       - name: Upstream boundary
         run: node scripts/verify-community-upstream.ts

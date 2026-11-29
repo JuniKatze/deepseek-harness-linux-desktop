@@ -169,6 +169,11 @@ describe('release workflow contract', () => {
     expect(releaseWorkflow.job('build')['timeout-minutes']).toBe(120)
   })
 
+  it('installs bubblewrap for the packaged PTC smoke', () => {
+    const install = namedStep(releaseWorkflow.job('build'), 'Install packaged-smoke libraries')
+    expect(install.run).toMatch(/apt-get install[\s\S]*\bbubblewrap\b/u)
+  })
+
   it('re-verifies the downloaded artifact in a separate job', () => {
     const verify = releaseWorkflow.job('verify')
     const steps = stepsOf(verify)
