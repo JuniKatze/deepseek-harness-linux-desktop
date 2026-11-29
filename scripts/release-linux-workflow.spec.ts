@@ -107,11 +107,15 @@ describe('release workflow contract', () => {
     expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch'])
     const dispatch: unknown = workflow.on.workflow_dispatch
     if (!isRecord(dispatch) || !isRecord(dispatch.inputs)) throw new TypeError('the workflow must define dispatch inputs')
-    expect(Object.keys(dispatch.inputs).sort()).toEqual(['confirm', 'highlights', 'publish', 'version'])
+    expect(Object.keys(dispatch.inputs).sort()).toEqual([
+      'confirm', 'highlights', 'old_deb_sha256', 'old_deb_url', 'publish', 'version',
+    ])
     expect(dispatch.inputs.version).toMatchObject({ type: 'string', required: true })
     expect(dispatch.inputs.publish).toMatchObject({ type: 'boolean', required: true, default: false })
     expect(dispatch.inputs.confirm).toMatchObject({ type: 'string', default: '' })
     expect(dispatch.inputs.highlights).toMatchObject({ type: 'string', default: '' })
+    expect(dispatch.inputs.old_deb_url).toMatchObject({ type: 'string', default: '', required: false })
+    expect(dispatch.inputs.old_deb_sha256).toMatchObject({ type: 'string', default: '', required: false })
     expect(workflow.permissions).toEqual({ contents: 'read' })
     expect(workflow.concurrency).toEqual({ group: 'release-linux-desktop', 'cancel-in-progress': false })
     expect(workflow.env).toMatchObject({ COMMUNITY_NODE_VERSION: '26.13.1' })
@@ -151,6 +155,8 @@ describe('release workflow contract', () => {
     expect(matrix.with).toEqual({
       version: '${{ needs.build.outputs.version }}',
       'deb-artifact-name': 'linux-desktop-release-${{ needs.build.outputs.version }}',
+      'old-deb-url': '${{ inputs.old_deb_url }}',
+      'old-deb-sha256': '${{ inputs.old_deb_sha256 }}',
     })
     expect(matrix['runs-on']).toBeUndefined()
     expect(matrix.steps).toBeUndefined()

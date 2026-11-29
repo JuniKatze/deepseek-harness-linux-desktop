@@ -54,6 +54,16 @@ on:
         required: false
         type: string
         default: ''
+      old-deb-url:
+        description: 'Direct https URL of the previous release .deb; enables upgrade and stale-process'
+        required: false
+        type: string
+        default: ''
+      old-deb-sha256:
+        description: 'Expected SHA-256 of that previous .deb'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -89,6 +99,20 @@ jobs:
         with:
           name: ${{ inputs['old-deb-artifact-name'] }}
           path: ${{ runner.temp }}/incoming-old
+      - name: Fetch the previous .deb over https
+        if: ${{ inputs['old-deb-url'] != '' }}
+        env:
+          OLD_DEB_URL: ${{ inputs['old-deb-url'] }}
+          OLD_DEB_SHA256: ${{ inputs['old-deb-sha256'] }}
+        run: |
+          set -euo pipefail
+          if [ -z "$OLD_DEB_SHA256" ]; then
+            echo "::error::old-deb-sha256 is required with old-deb-url"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/incoming-old"
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/incoming-old/package.deb" "$OLD_DEB_URL"
+          printf '%s  %s\n' "$OLD_DEB_SHA256" "$RUNNER_TEMP/incoming-old/package.deb" | sha256sum --check --strict -
       - name: Fetch the .deb over https
         if: ${{ inputs['deb-artifact-name'] == '' }}
         env:

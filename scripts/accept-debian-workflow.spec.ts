@@ -43,6 +43,24 @@ describe('Debian acceptance workflow', () => {
     expect(inputs.version).toMatchObject({ required: true })
     expect(inputs['deb-artifact-name']).toMatchObject({ required: true })
     expect(inputs['old-deb-artifact-name']).toMatchObject({ default: '' })
+    expect(inputs['old-deb-url']).toMatchObject({ default: '' })
+    expect(inputs['old-deb-sha256']).toMatchObject({ default: '' })
+  })
+
+  it('fetches a previous release package from https with its SHA-256 enforced', () => {
+    const jobs = acceptanceWorkflow.load().jobs
+    if (!isRecord(jobs) || !isRecord(jobs.prepare)) throw new TypeError('accept-debian must define the prepare job')
+    const fetch = stepsOf(jobs.prepare).find(step => step.name === 'Fetch the previous .deb over https')
+    expect(fetch).toBeDefined()
+    expect(String(fetch?.if)).toContain("inputs['old-deb-url'] != ''")
+    const run = String(fetch?.run)
+    expect(run).toContain('old-deb-sha256 is required with old-deb-url')
+    expect(run).toContain('sha256sum --check --strict')
+    expect(run).toContain('"$RUNNER_TEMP/incoming-old/package.deb"')
+    expect(fetch?.env).toMatchObject({
+      OLD_DEB_URL: "${{ inputs['old-deb-url'] }}",
+      OLD_DEB_SHA256: "${{ inputs['old-deb-sha256'] }}",
+    })
   })
 
   it('downloads the caller run artifact by the requested name', () => {

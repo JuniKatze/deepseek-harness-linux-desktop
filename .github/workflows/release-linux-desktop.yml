@@ -34,6 +34,16 @@ on:
         required: false
         type: string
         default: ''
+      old_deb_url:
+        description: 'Direct https URL of the previous release .deb; enables Debian upgrade and stale-process coverage'
+        required: false
+        type: string
+        default: ''
+      old_deb_sha256:
+        description: 'Expected SHA-256 of that previous .deb; required with old_deb_url'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -172,6 +182,8 @@ jobs:
     with:
       version: ${{ needs.build.outputs.version }}
       deb-artifact-name: linux-desktop-release-${{ needs.build.outputs.version }}
+      old-deb-url: ${{ inputs.old_deb_url }}
+      old-deb-sha256: ${{ inputs.old_deb_sha256 }}
 
   publish:
     name: sign and publish release
