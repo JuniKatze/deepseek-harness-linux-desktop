@@ -6,6 +6,24 @@ const root = resolve(import.meta.dirname, '..')
 const workflowPath = '.github/workflows/accept-debian.yml'
 const acceptanceWorkflow = workflowFile(root, workflowPath)
 
+const aptPackages = (run: string): string[] => run
+  .split('\n')
+  .filter(line => !line.trim().startsWith('#'))
+  .join(' ')
+  .replaceAll('\\', ' ')
+  .split(/\s+/)
+  .filter(token => /^[a-z][a-z0-9.+-]*$/.test(token))
+  .filter(token => !['sudo', 'apt-get', 'install', 'update'].includes(token))
+
+const acceptanceStepRun = (workflow: ReturnType<typeof workflowFile>, job: string, name: string): string => {
+  const jobs = workflow.load().jobs
+  if (!isRecord(jobs) || !isRecord(jobs[job])) throw new TypeError(`accept-debian must define the ${job} job`)
+  const step = stepsOf(jobs[job]).find(candidate =>
+    typeof candidate.name === 'string' && candidate.name.includes(name))
+  if (typeof step?.run !== 'string') throw new TypeError(`${job} must define a ${name} step with a run script`)
+  return step.run
+}
+
 describe('Debian acceptance workflow', () => {
   it('is manual and reusable, and never runs automatically', () => {
     const workflow = acceptanceWorkflow.load()
@@ -60,6 +78,26 @@ describe('Debian acceptance workflow', () => {
     expect(install).toBeDefined()
     expect(String(install?.run)).toContain('bubblewrap')
     expect(String(install?.run)).toContain('libatomic1')
+  })
+
+  it('installs the packaged smoke libraries the release build installs, plus lintian and libatomic1', () => {
+    const acceptance = aptPackages(acceptanceStepRun(acceptanceWorkflow, 'verify', 'packaged runtime'))
+    const release = workflowFile(root, '.github/workflows/release-linux-desktop.yml').load().jobs
+    if (!isRecord(release) || !isRecord(release.build)) throw new TypeError('release must define the build job')
+    const smoke = stepsOf(release.build).find(step => step.name === 'Install packaged-smoke libraries')
+    expect(smoke).toBeDefined()
+    const smokePackages = aptPackages(String(smoke?.run))
+    expect(smokePackages.length).toBeGreaterThan(10)
+    expect(smokePackages).toContain('bubblewrap')
+    expect(smokePackages).toContain('libgtk-3-0t64')
+    expect(acceptance.sort()).toEqual([...smokePackages, 'lintian', 'libatomic1'].sort())
+  })
+
+  it('downloads Node inside the container from a writable directory', () => {
+    const run = acceptanceStepRun(acceptanceWorkflow, 'install', 'acceptance suite')
+    expect(run).toContain('$WORKSPACE:/w:ro')
+    expect(run).toContain('node_dist="$(mktemp -d)"')
+    expect(run).toContain('tar -xJf "$node_dist/node-v${version}-linux-x64.tar.xz"')
   })
 
   it('keeps read-only repository permissions and a pinned manual concurrency group', () => {

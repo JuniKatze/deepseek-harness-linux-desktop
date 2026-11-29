@@ -158,7 +158,7 @@ jobs:
           sudo apt-get update
           # bubblewrap backs the packaged PTC smoke; libatomic1 backs the bundled Node 26.13.1.
           sudo apt-get install --yes --no-install-recommends lintian \
-            libgtk-3-0t64 libnotify4t64 libnss3 libxss1 libxtst6 xdg-utils \
+            libgtk-3-0t64 libnotify4 libnss3 libxss1 libxtst6 xdg-utils \
             libatspi2.0-0t64 libuuid1 libsecret-1-0 libasound2t64 libgbm1 bubblewrap libatomic1
       - name: Verify metadata, payload, copyright, ordering, and lintian
         env:
@@ -218,10 +218,15 @@ jobs:
               apt-get update
               apt-get install --yes --no-install-recommends ca-certificates curl xz-utils dpkg lintian
               version="$ACCEPT_NODE_VERSION"
-              curl --fail --silent --show-error --location --remote-name "https://nodejs.org/dist/v${version}/node-v${version}-linux-x64.tar.xz"
-              curl --fail --silent --show-error --location --remote-name "https://nodejs.org/dist/v${version}/SHASUMS256.txt"
-              grep " node-v${version}-linux-x64.tar.xz\$" SHASUMS256.txt | sha256sum --check --strict -
-              tar -xJf "node-v${version}-linux-x64.tar.xz" -C /usr/local --strip-components=1
+              node_dist="$(mktemp -d)"
+              # /w is read-only, so download and verify Node in a writable directory.
+              (
+                cd "$node_dist"
+                curl --fail --silent --show-error --location --remote-name "https://nodejs.org/dist/v${version}/node-v${version}-linux-x64.tar.xz"
+                curl --fail --silent --show-error --location --remote-name "https://nodejs.org/dist/v${version}/SHASUMS256.txt"
+                grep " node-v${version}-linux-x64.tar.xz\$" SHASUMS256.txt | sha256sum --check --strict -
+              )
+              tar -xJf "$node_dist/node-v${version}-linux-x64.tar.xz" -C /usr/local --strip-components=1
               deb="$(find /in -maxdepth 2 -type f -name 'dsh-desktop-linux-*-unsigned.deb' | head -n1)"
               test -n "$deb"
               # Let apt resolve the package's Depends alternatives for this Debian release, then
