@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -20,6 +19,8 @@ import {
 import type { ApplyOptions, PnpmRunner, SyncOutcome } from './sync-community-upstream.ts'
 import { COMMUNITY_UPSTREAM } from './verify-community-upstream.ts'
 import { removeFixtureSafely } from './test-fixture-cleanup.ts'
+import { runCommand } from './test-command.ts'
+import type { CommandResult } from './test-command.ts'
 
 const repository = resolve(import.meta.dirname, '..')
 const OLD_TAG = 'dsh-v0.1.0'
@@ -60,12 +61,6 @@ interface FixtureOptions {
   readonly missingDesktopFile?: boolean
 }
 
-interface Result {
-  readonly status: number | null
-  readonly stdout: string
-  readonly stderr: string
-}
-
 const containers: string[] = []
 
 afterEach(() => {
@@ -80,11 +75,8 @@ function isolatedEnv(container: string): NodeJS.ProcessEnv {
   return env
 }
 
-function command(cwd: string, executable: string, args: string[], env: NodeJS.ProcessEnv): Result {
-  const result = spawnSync(executable, args, { cwd, env, encoding: 'utf8', timeout: 60_000 })
-  expect(result.error, `${executable} ${args.join(' ')}`).toBeUndefined()
-  expect(result.signal).toBeNull()
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr }
+function command(cwd: string, executable: string, args: string[], env: NodeJS.ProcessEnv): CommandResult {
+  return runCommand(executable, args, { cwd, env })
 }
 
 function git(cwd: string, args: string[], env: NodeJS.ProcessEnv): string {
@@ -290,6 +282,12 @@ function branchExists(dir: string, branch: string, env: NodeJS.ProcessEnv): bool
   return command(dir, 'git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], env).status === 0
 }
 
+function expectUntouched(f: Fixture, before: string): void {
+  expect(head(f.root, f.env)).toBe(before)
+  expect(branchExists(f.root, SYNC_BRANCH, f.env)).toBe(false)
+  expect(status(f.root, f.env)).toBe('')
+}
+
 describe('上游发布标签选择', () => {
   it('从真实 44 个标签中选出 semver 最新者', () => {
     const tags = parseReleaseTags(REAL_RELEASE_TAGS)
@@ -395,9 +393,7 @@ describe('上游同步计划与应用', () => {
     const outcome = apply(f, { reportPath })
     expect(outcome.status).toBe('up-to-date')
     expect(SYNC_EXIT_CODES[outcome.status]).toBe(10)
-    expect(head(f.root, f.env)).toBe(before)
-    expect(status(f.root, f.env)).toBe('')
-    expect(branchExists(f.root, SYNC_BRANCH, f.env)).toBe(false)
+    expectUntouched(f, before)
     expect(readFileSync(reportPath, 'utf8')).toContain('Up to date')
   })
 
@@ -453,9 +449,7 @@ describe('上游同步计划与应用', () => {
     expect(outcome.status).toBe('conflict')
     expect(SYNC_EXIT_CODES[outcome.status]).toBe(20)
     expect(outcome.paths).toContain('apps/desktop/src/main.ts')
-    expect(head(f.root, f.env)).toBe(before)
-    expect(status(f.root, f.env)).toBe('')
-    expect(branchExists(f.root, SYNC_BRANCH, f.env)).toBe(false)
+    expectUntouched(f, before)
     expect(readFileSync(reportPath, 'utf8')).toContain('git merge --no-ff --no-edit')
   })
 
@@ -466,9 +460,7 @@ describe('上游同步计划与应用', () => {
     expect(outcome.status).toBe('gate-failed')
     expect(SYNC_EXIT_CODES[outcome.status]).toBe(21)
     expect(outcome.rolledBack).toBe(true)
-    expect(head(f.root, f.env)).toBe(before)
-    expect(status(f.root, f.env)).toBe('')
-    expect(branchExists(f.root, SYNC_BRANCH, f.env)).toBe(false)
+    expectUntouched(f, before)
   })
 
   it('已存在的同步分支不被触碰', () => {
@@ -515,9 +507,7 @@ describe('上游同步计划与应用', () => {
     expect(outcome.status).toBe('manual-steps')
     expect(SYNC_EXIT_CODES[outcome.status]).toBe(22)
     expect(outcome.reasons.join(' ')).toContain('期望 4 处')
-    expect(head(f.root, f.env)).toBe(before)
-    expect(branchExists(f.root, SYNC_BRANCH, f.env)).toBe(false)
-    expect(status(f.root, f.env)).toBe('')
+    expectUntouched(f, before)
   })
 
   it('补丁版本漂移要求人工迁移', () => {
@@ -573,9 +563,7 @@ describe('上游同步计划与应用', () => {
     const outcome = apply(f, { pnpm: outOfScope })
     expect(outcome.status).toBe('manual-steps')
     expect(outcome.reasons.join(' ')).toContain('pnpm-lock.yaml 之外')
-    expect(head(f.root, f.env)).toBe(before)
-    expect(branchExists(f.root, SYNC_BRANCH, f.env)).toBe(false)
-    expect(status(f.root, f.env)).toBe('')
+    expectUntouched(f, before)
   })
 
   it('dry-run 报告计划后撤销分支和提交', () => {

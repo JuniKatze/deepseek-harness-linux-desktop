@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { load } from 'js-yaml'
 import { COMMUNITY_UPSTREAM } from './verify-community-upstream.ts'
 import { removeFixtureSafely } from './test-fixture-cleanup.ts'
+import { runCommand } from './test-command.ts'
+import type { CommandResult } from './test-command.ts'
 
 const repository = resolve(import.meta.dirname, '..')
 const checker = join(import.meta.dirname, 'tests/fixtures/community-upstream/check.ts')
@@ -20,12 +22,6 @@ interface Fixture {
   files: Map<string, Buffer>
 }
 
-interface Result {
-  status: number | null
-  stdout: string
-  stderr: string
-}
-
 afterEach(async () => {
   for (const { child } of children) if (child.exitCode === null && child.signalCode === null) child.kill()
   await Promise.all([...children].map(item => item.exited))
@@ -33,11 +29,8 @@ afterEach(async () => {
   for (const root of roots.splice(0)) removeFixtureSafely(root)
 })
 
-function command(fixture: Fixture, executable: string, args: string[], input?: Buffer | string): Result {
-  const result = spawnSync(executable, args, { cwd: fixture.root, env: fixture.env, encoding: 'utf8', input, timeout: 60_000 })
-  expect(result.error, `${executable} ${args.join(' ')}`).toBeUndefined()
-  expect(result.signal).toBeNull()
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr }
+function command(fixture: Fixture, executable: string, args: string[], input?: Buffer | string): CommandResult {
+  return runCommand(executable, args, { cwd: fixture.root, env: fixture.env, input })
 }
 
 function git(fixture: Fixture, args: string[], input?: Buffer | string): string {
@@ -105,16 +98,16 @@ function fixture(): Fixture {
   return result
 }
 
-function check(fixture: Fixture): Result {
+function check(fixture: Fixture): CommandResult {
   return command(fixture, process.execPath, [checker, fixture.root, JSON.stringify(fixture.trees)])
 }
 
-function expectRejected(result: Result, diagnostic: string): void {
+function expectRejected(result: CommandResult, diagnostic: string): void {
   expect(result.status).not.toBe(0)
   expect(result.stdout + result.stderr).toContain(diagnostic)
 }
 
-function parallelCheck(fixture: Fixture): Promise<Result> {
+function parallelCheck(fixture: Fixture): Promise<CommandResult> {
   const child = spawn(process.execPath, [checker, fixture.root, JSON.stringify(fixture.trees)], { cwd: fixture.root, env: fixture.env })
   const exited = new Promise<void>(resolveExit => child.once('close', () => { resolveExit() }))
   children.add({ child, exited })

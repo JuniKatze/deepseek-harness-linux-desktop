@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import * as yaml from 'js-yaml'
 import { afterEach, describe, expect, it } from 'vitest'
+import { isRecord, workflowFile } from './test-workflow-file.ts'
 import { removeFixtureSafely } from './test-fixture-cleanup.ts'
 
 const root = resolve(import.meta.dirname, '..')
@@ -12,31 +12,11 @@ const VERSION = '0.2.3-alpha.2'
 const TAG = `linux-desktop-v${VERSION}`
 const FINGERPRINT = 'F'.repeat(40)
 const containers: string[] = []
+const releaseWorkflow = workflowFile(root, workflowPath)
 
 afterEach(() => {
   for (const container of containers.splice(0)) removeFixtureSafely(container)
 })
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function source(): string {
-  return readFileSync(resolve(root, workflowPath), 'utf8')
-}
-
-function loadWorkflow(): Record<string, unknown> {
-  const workflow: unknown = yaml.load(source())
-  if (!isRecord(workflow)) throw new TypeError(`${workflowPath} must define a workflow`)
-  return workflow
-}
-
-function job(workflow: Record<string, unknown>, name: string): Record<string, unknown> {
-  if (!isRecord(workflow.jobs) || !isRecord(workflow.jobs[name])) {
-    throw new TypeError(`${workflowPath} must define the ${name} job`)
-  }
-  return workflow.jobs[name]
-}
 
 interface Step {
   readonly index: number
@@ -121,7 +101,7 @@ function runStep(
 
 describe('release workflow contract', () => {
   it('is manual dispatch only with the documented inputs', () => {
-    const workflow = loadWorkflow()
+    const workflow = releaseWorkflow.load()
     if (!isRecord(workflow.on)) throw new TypeError('the workflow must define on')
     expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch'])
     const dispatch: unknown = workflow.on.workflow_dispatch
@@ -138,7 +118,7 @@ describe('release workflow contract', () => {
   })
 
   it('keeps the tag trigger disabled until the Environment exists', () => {
-    const text = source()
+    const text = releaseWorkflow.text()
     expect(text).toContain('# A tag trigger is deliberately absent.')
     expect(text).not.toMatch(/^\s+push:/mu)
     expect(text).not.toContain('pull_request')
@@ -146,26 +126,25 @@ describe('release workflow contract', () => {
   })
 
   it('reduces write permission to the publish job and isolates the signing Environment', () => {
-    const workflow = loadWorkflow()
-    expect(job(workflow, 'build').permissions).toBeUndefined()
-    expect(job(workflow, 'verify').permissions).toBeUndefined()
-    const publish = job(workflow, 'publish')
+    expect(releaseWorkflow.job('build').permissions).toBeUndefined()
+    expect(releaseWorkflow.job('verify').permissions).toBeUndefined()
+    const publish = releaseWorkflow.job('publish')
     expect(publish.permissions).toEqual({ contents: 'write' })
     expect(publish.environment).toBe('desktop-release')
     expect(publish.if).toBe('inputs.publish')
     expect(publish['runs-on']).toBe('ubuntu-24.04')
     expect(publish['timeout-minutes']).toBe(60)
-    expect(job(workflow, 'build').outputs).toEqual({
+    expect(releaseWorkflow.job('build').outputs).toEqual({
       version: '${{ steps.meta.outputs.version }}',
       tag: '${{ steps.meta.outputs.tag }}',
       prerelease: '${{ steps.meta.outputs.prerelease }}',
     })
-    expect(job(workflow, 'verify').needs).toBe('build')
+    expect(releaseWorkflow.job('verify').needs).toBe('build')
     expect(publish.needs).toEqual(['build', 'verify'])
   })
 
   it('builds with the pinned toolchain and the existing community gates', () => {
-    const build = job(loadWorkflow(), 'build')
+    const build = releaseWorkflow.job('build')
     const steps = stepsOf(build)
     expect(steps[0]?.run).toContain('refs/heads/community/linux-desktop')
     expect(steps.find(step => step.uses === 'actions/checkout@v7.0.1')?.with).toMatchObject({ 'persist-credentials': false })
@@ -187,11 +166,11 @@ describe('release workflow contract', () => {
       RELEASE_VERSION: '${{ inputs.version }}',
       RELEASE_HIGHLIGHTS: '${{ inputs.highlights }}',
     })
-    expect(job(loadWorkflow(), 'build')['timeout-minutes']).toBe(120)
+    expect(releaseWorkflow.job('build')['timeout-minutes']).toBe(120)
   })
 
   it('re-verifies the downloaded artifact in a separate job', () => {
-    const verify = job(loadWorkflow(), 'verify')
+    const verify = releaseWorkflow.job('verify')
     const steps = stepsOf(verify)
     expect(steps.find(step => step.uses === 'actions/download-artifact@v8.0.1')?.with).toEqual({
       name: 'linux-desktop-release-${{ needs.build.outputs.version }}',
@@ -203,7 +182,7 @@ describe('release workflow contract', () => {
   })
 
   it('runs no repository code and no third-party action in the signing job', () => {
-    const publish = job(loadWorkflow(), 'publish')
+    const publish = releaseWorkflow.job('publish')
     const steps = stepsOf(publish)
     expect(steps.map(step => step.uses).filter(uses => uses !== null)).toEqual(['actions/download-artifact@v8.0.1'])
     for (const step of steps) {
@@ -222,7 +201,7 @@ describe('release workflow contract', () => {
   })
 
   it('orders confirmation, overwrite refusal, signing, draft upload, and the irreversible publish', () => {
-    const publish = job(loadWorkflow(), 'publish')
+    const publish = releaseWorkflow.job('publish')
     const names = stepsOf(publish).map(step => step.name)
     expect(names).toEqual([
       'Require the confirmation string',
@@ -248,7 +227,7 @@ describe('release workflow contract', () => {
   })
 
   it('creates a draft at the workflow commit and never overwrites published assets', () => {
-    const publish = job(loadWorkflow(), 'publish')
+    const publish = releaseWorkflow.job('publish')
     const create = namedStep(publish, 'Create the draft release').run ?? ''
     expect(create).toContain('gh release create "$RELEASE_TAG"')
     expect(create).toContain('--draft')
@@ -270,28 +249,27 @@ describe('release workflow contract', () => {
   })
 
   it('names exactly the documentation-listed secrets and keeps them in the publish job', () => {
-    const workflow = loadWorkflow()
-    const publishSecrets = new Set([...JSON.stringify(job(workflow, 'publish')).matchAll(/secrets\.([A-Z_]+)/gu)].flatMap(match => match[1] === undefined ? [] : [match[1]]))
+    const publishSecrets = new Set([...JSON.stringify(releaseWorkflow.job('publish')).matchAll(/secrets\.([A-Z_]+)/gu)].flatMap(match => match[1] === undefined ? [] : [match[1]]))
     expect(publishSecrets).toEqual(new Set(['GITHUB_TOKEN', 'DESKTOP_GPG_PRIVATE_KEY', 'DESKTOP_GPG_FINGERPRINT', 'DESKTOP_GPG_PASSPHRASE']))
-    expect(JSON.stringify(job(workflow, 'build'))).not.toContain('secrets.')
-    expect(JSON.stringify(job(workflow, 'verify'))).not.toContain('secrets.')
-    const importKey = namedStep(job(workflow, 'publish'), 'Import the signing key').run ?? ''
+    expect(JSON.stringify(releaseWorkflow.job('build'))).not.toContain('secrets.')
+    expect(JSON.stringify(releaseWorkflow.job('verify'))).not.toContain('secrets.')
+    const importKey = namedStep(releaseWorkflow.job('publish'), 'Import the signing key').run ?? ''
     expect(importKey).toContain('no signature was produced')
     expect(importKey).toContain('install -d -m 700 "$GNUPGHOME"')
     expect(importKey).toContain('GPG_FINGERPRINT')
-    const sign = namedStep(job(workflow, 'publish'), 'Sign checksums and notes').run ?? ''
+    const sign = namedStep(releaseWorkflow.job('publish'), 'Sign checksums and notes').run ?? ''
     expect(sign).toContain('--detach-sign --output SHA256SUMS.asc SHA256SUMS')
     expect(sign).toContain('--clearsign --output release-notes.md.asc release-notes.md')
     expect(sign).toContain('no signature was produced')
-    const cleanup = namedStep(job(workflow, 'publish'), 'Remove the key material')
+    const cleanup = namedStep(releaseWorkflow.job('publish'), 'Remove the key material')
     expect(cleanup.env).toEqual({})
-    expect(stepsOf(job(workflow, 'publish')).find(step => step.name === 'Remove the key material')?.index)
-      .toBeGreaterThan(namedStep(job(workflow, 'publish'), 'Verify published assets').index)
-    expect(source()).toContain('if: always()')
+    expect(stepsOf(releaseWorkflow.job('publish')).find(step => step.name === 'Remove the key material')?.index)
+      .toBeGreaterThan(namedStep(releaseWorkflow.job('publish'), 'Verify published assets').index)
+    expect(releaseWorkflow.text()).toContain('if: always()')
   })
 
   it('uses only GitHub-owned actions and the repository action pins', () => {
-    const workflow = loadWorkflow()
+    const workflow = releaseWorkflow.load()
     const uses = Object.values(workflow.jobs as Record<string, unknown>).flatMap((definition) => {
       if (!isRecord(definition)) throw new TypeError('jobs must be objects')
       return stepsOf(definition).flatMap(step => step.uses === null ? [] : [step.uses])
@@ -307,7 +285,7 @@ describe('release workflow contract', () => {
 
 describe.skipIf(process.platform === 'win32')('publish job guards (POSIX shell)', () => {
   function publishStep(name: string): string {
-    const step = namedStep(job(loadWorkflow(), 'publish'), name)
+    const step = namedStep(releaseWorkflow.job('publish'), name)
     if (step.run === null) throw new TypeError(`${name} must be a run step`)
     return step.run
   }
@@ -423,7 +401,7 @@ describe.skipIf(process.platform === 'win32')('publish job guards (POSIX shell)'
 
 describe('publish job expressions', () => {
   it('only references dispatch inputs, upstream job outputs, and the listed secrets', () => {
-    const publish = job(loadWorkflow(), 'publish')
+    const publish = releaseWorkflow.job('publish')
     const referenced = new Set(stepsOf(publish).flatMap(step => [
       ...(step.run === null ? [] : expressions(step.run)),
       ...expressions(JSON.stringify(step.env)),
