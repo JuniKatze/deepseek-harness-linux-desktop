@@ -6,6 +6,9 @@
 #
 # The `stale-process` case needs the previous release's `.deb`. Without it those steps report a
 # skipped notice in the run summary and never report a pass.
+#
+# A called workflow keeps the caller's `github.event_name`, so the package source is selected by
+# input presence: a `deb-artifact-name` downloads from the calling run, otherwise `deb_url` is fetched.
 name: Accept Debian package
 
 on:
@@ -72,19 +75,19 @@ jobs:
       version: ${{ inputs.version }}
     steps:
       - name: Download the accepted artifact
-        if: ${{ github.event_name == 'workflow_call' && inputs['deb-artifact-name'] != '' }}
+        if: ${{ inputs['deb-artifact-name'] != '' }}
         uses: actions/download-artifact@v8.0.1
         with:
           name: ${{ inputs['deb-artifact-name'] }}
           path: ${{ runner.temp }}/incoming
       - name: Download the previous artifact
-        if: ${{ github.event_name == 'workflow_call' && inputs['old-deb-artifact-name'] != '' }}
+        if: ${{ inputs['old-deb-artifact-name'] != '' }}
         uses: actions/download-artifact@v8.0.1
         with:
           name: ${{ inputs['old-deb-artifact-name'] }}
           path: ${{ runner.temp }}/incoming-old
       - name: Fetch the .deb over https
-        if: ${{ github.event_name == 'workflow_dispatch' }}
+        if: ${{ inputs['deb-artifact-name'] == '' }}
         env:
           DEB_URL: ${{ inputs.deb_url }}
           DEB_SHA256: ${{ inputs.deb_sha256 }}

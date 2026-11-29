@@ -31,11 +31,25 @@ describe('Debian acceptance workflow', () => {
     const jobs = acceptanceWorkflow.load().jobs
     if (!isRecord(jobs) || !isRecord(jobs.prepare)) throw new TypeError('accept-debian must define the prepare job')
     const download = stepsOf(jobs.prepare).find(step =>
-      step.uses === 'actions/download-artifact@v8.0.1' && String(step.if).includes('workflow_call'))
+      step.uses === 'actions/download-artifact@v8.0.1' && String(step.if).includes("inputs['deb-artifact-name']"))
     expect(download?.with).toEqual({
       name: "${{ inputs['deb-artifact-name'] }}",
       path: '${{ runner.temp }}/incoming',
     })
+  })
+
+  it('selects the package source by input presence, not by the caller event name', () => {
+    const jobs = acceptanceWorkflow.load().jobs
+    if (!isRecord(jobs) || !isRecord(jobs.prepare)) throw new TypeError('accept-debian must define the prepare job')
+    const steps = stepsOf(jobs.prepare)
+    expect(JSON.stringify(jobs.prepare)).not.toContain('github.event_name')
+    const accepted = steps.find(step => step.name === 'Download the accepted artifact')
+    expect(String(accepted?.if)).toContain("inputs['deb-artifact-name'] != ''")
+    const previous = steps.find(step => step.name === 'Download the previous artifact')
+    expect(String(previous?.if)).toContain("inputs['old-deb-artifact-name'] != ''")
+    const fetch = steps.find(step => step.name === 'Fetch the .deb over https')
+    expect(String(fetch?.if)).toContain("inputs['deb-artifact-name'] == ''")
+    expect(String(fetch?.run)).toContain('sha256sum --check --strict')
   })
 
   it('installs bubblewrap and libatomic1 for the packaged smoke and primary Node', () => {
