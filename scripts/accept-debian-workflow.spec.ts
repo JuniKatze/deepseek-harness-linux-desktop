@@ -56,6 +56,41 @@ describe('Debian acceptance workflow', () => {
     })
   })
 
+  it('hands each job a package name instead of a path from the prepare runner', () => {
+    const jobs = acceptanceWorkflow.load().jobs
+    if (!isRecord(jobs) || !isRecord(jobs.prepare) || !isRecord(jobs.verify) || !isRecord(jobs.install)) {
+      throw new TypeError('accept-debian must define prepare, verify, and install')
+    }
+    expect(jobs.prepare.outputs).toMatchObject({
+      'deb-name': '${{ steps.stage.outputs.deb-name }}',
+      'old-deb-name': '${{ steps.stage.outputs.old-deb-name }}',
+    })
+    const staged = stepsOf(jobs.prepare).find(step => step.name === 'Stage the single .deb of each input for the later jobs')
+    expect(String(staged?.run)).toContain('"$staging/new/"')
+    expect(String(staged?.run)).toContain('"$staging/old/"')
+    const upload = stepsOf(jobs.prepare).find(step => step.uses === 'actions/upload-artifact@v7.0.1')
+    expect(upload?.with).toMatchObject({ path: '${{ runner.temp }}/accept-inputs' })
+    for (const prefix of ['Verify metadata, payload, copyright, ordering, and lintian', 'Extract the payload and boot Host']) {
+      const step = stepsOf(jobs.verify).find(candidate =>
+        typeof candidate.name === 'string' && candidate.name.startsWith(prefix))
+      expect(isRecord(step?.env) ? step.env.DEB : undefined)
+        .toBe('${{ runner.temp }}/inputs/new/${{ needs.prepare.outputs.deb-name }}')
+    }
+    const suite = stepsOf(jobs.install).find(step =>
+      typeof step.name === 'string' && step.name.startsWith('Run the acceptance suite'))
+    expect(suite?.env).toMatchObject({
+      DEB_NAME: '${{ needs.prepare.outputs.deb-name }}',
+      OLD_DEB_NAME: "${{ needs.prepare.outputs['old-deb-name'] }}",
+    })
+    const run = String(suite?.run)
+    expect(run).toContain('--env DEB_PATH="/in/new/$DEB_NAME"')
+    expect(run).toContain('--env OLD_DEB_PATH="$old_path"')
+    expect(run).toContain('deb="$DEB_PATH"')
+    expect(run).not.toContain('find /in')
+    expect(JSON.stringify(jobs)).not.toContain('needs.prepare.outputs.deb }}')
+    expect(JSON.stringify(jobs)).not.toContain('needs.prepare.outputs.old-deb }}')
+  })
+
   it('selects the package source by input presence, not by the caller event name', () => {
     const jobs = acceptanceWorkflow.load().jobs
     if (!isRecord(jobs) || !isRecord(jobs.prepare)) throw new TypeError('accept-debian must define the prepare job')
@@ -157,7 +192,7 @@ describe('Debian acceptance workflow', () => {
     if (!isRecord(jobs) || !isRecord(jobs.install)) throw new TypeError('accept-debian must define the install job')
     const skipped = stepsOf(jobs.install).find(step => typeof step.name === 'string' && step.name.includes('skipped upgrade'))
     expect(skipped).toBeDefined()
-    expect(String(skipped?.if)).toContain("needs.prepare.outputs['old-deb'] == ''")
+    expect(String(skipped?.if)).toContain("needs.prepare.outputs['old-deb-name'] == ''")
     expect(String(skipped?.run)).toContain('does not claim those checks passed')
   })
 })

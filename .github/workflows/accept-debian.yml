@@ -9,6 +9,9 @@
 #
 # A called workflow keeps the caller's `github.event_name`, so the package source is selected by
 # input presence: a `deb-artifact-name` downloads from the calling run, otherwise `deb_url` is fetched.
+#
+# A job output is a value computed on the prepare runner, not a shared filesystem: the later jobs
+# download the artifact again and address the package by its staged name.
 name: Accept Debian package
 
 on:
@@ -70,8 +73,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
-      deb: ${{ steps.paths.outputs.deb }}
-      old-deb: ${{ steps.paths.outputs.old-deb }}
+      deb-name: ${{ steps.stage.outputs.deb-name }}
+      old-deb-name: ${{ steps.stage.outputs.old-deb-name }}
       version: ${{ inputs.version }}
     steps:
       - name: Download the accepted artifact
@@ -103,31 +106,39 @@ jobs:
             curl --fail --silent --show-error --location --output "$RUNNER_TEMP/incoming-old/package.deb" "$OLD_DEB_URL"
             printf '%s  %s\n' "$OLD_DEB_SHA256" "$RUNNER_TEMP/incoming-old/package.deb" | sha256sum --check --strict -
           fi
-      - name: Locate the single .deb of each input
-        id: paths
+      - name: Stage the single .deb of each input for the later jobs
+        id: stage
         run: |
           set -euo pipefail
-          locate() {
+          staging="$RUNNER_TEMP/accept-inputs"
+          mkdir -p "$staging/new" "$staging/old"
+          single() {
             local directory="$1"
             [ -d "$directory" ] || return 1
             find "$directory" -maxdepth 2 -type f -name '*.deb' | sort
           }
-          deb="$(locate "$RUNNER_TEMP/incoming" || true)"
-          if [ "$(printf '%s' "$deb" | grep -c . || true)" != "1" ]; then
-            echo "::error::expected exactly one .deb in the accepted input, found: ${deb:-none}"
+          new="$(single "$RUNNER_TEMP/incoming" || true)"
+          if [ "$(printf '%s' "$new" | grep -c . || true)" != "1" ]; then
+            echo "::error::expected exactly one .deb in the accepted input, found: ${new:-none}"
             exit 1
           fi
-          old="$(locate "$RUNNER_TEMP/incoming-old" || true)"
+          old="$(single "$RUNNER_TEMP/incoming-old" || true)"
           if [ -n "$old" ] && [ "$(printf '%s' "$old" | grep -c . || true)" != "1" ]; then
             echo "::error::expected at most one .deb in the previous input, found: $old"
             exit 1
           fi
-          printf 'deb=%s\n' "$deb" >> "$GITHUB_OUTPUT"
-          printf 'old-deb=%s\n' "${old:-}" >> "$GITHUB_OUTPUT"
+          cp "$new" "$staging/new/"
+          printf 'deb-name=%s\n' "$(basename "$new")" >> "$GITHUB_OUTPUT"
+          if [ -n "$old" ]; then
+            cp "$old" "$staging/old/"
+            printf 'old-deb-name=%s\n' "$(basename "$old")" >> "$GITHUB_OUTPUT"
+          else
+            printf 'old-deb-name=\n' >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@v7.0.1
         with:
           name: accept-debian-inputs-${{ github.run_id }}
-          path: ${{ runner.temp }}/incoming*
+          path: ${{ runner.temp }}/accept-inputs
           retention-days: 7
           if-no-files-found: error
           compression-level: 0
@@ -162,12 +173,12 @@ jobs:
             libatspi2.0-0t64 libuuid1 libsecret-1-0 libasound2t64 libgbm1 bubblewrap libatomic1
       - name: Verify metadata, payload, copyright, ordering, and lintian
         env:
-          DEB: ${{ needs.prepare.outputs.deb }}
+          DEB: ${{ runner.temp }}/inputs/new/${{ needs.prepare.outputs.deb-name }}
           ACCEPT_VERSION: ${{ needs.prepare.outputs.version }}
         run: pnpm exec tsx scripts/accept-debian.ts verify-package --deb "$DEB" --expect-version "$ACCEPT_VERSION" --lintian
       - name: Extract the payload and boot Host, PTC, plugins, and Office from it
         env:
-          DEB: ${{ needs.prepare.outputs.deb }}
+          DEB: ${{ runner.temp }}/inputs/new/${{ needs.prepare.outputs.deb-name }}
           ACCEPT_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
@@ -197,21 +208,23 @@ jobs:
           INPUTS: ${{ runner.temp }}/inputs
           WORKSPACE: ${{ github.workspace }}
           ACCEPT_VERSION: ${{ needs.prepare.outputs.version }}
-          OLD_DEB: ${{ needs.prepare.outputs.old-deb }}
+          DEB_NAME: ${{ needs.prepare.outputs.deb-name }}
+          OLD_DEB_NAME: ${{ needs.prepare.outputs['old-deb-name'] }}
         run: |
           set -euo pipefail
           # No privileged mode, no host PID namespace, no process from the runner host: the
           # container owns every package and process this run inspects.
-          old_relative=""
-          if [ -n "$OLD_DEB" ]; then
-            old_relative="${OLD_DEB#"$INPUTS"/}"
+          old_path=""
+          if [ -n "$OLD_DEB_NAME" ]; then
+            old_path="/in/old/$OLD_DEB_NAME"
           fi
           docker run --rm \
             --volume "$WORKSPACE:/w:ro" \
             --volume "$INPUTS:/in:ro" \
             --env ACCEPT_VERSION="$ACCEPT_VERSION" \
             --env ACCEPT_NODE_VERSION="$ACCEPT_NODE_VERSION" \
-            --env OLD_DEB_PATH="/in/$old_relative" \
+            --env DEB_PATH="/in/new/$DEB_NAME" \
+            --env OLD_DEB_PATH="$old_path" \
             --workdir /w \
             "$IMAGE" bash -lc '
               set -euo pipefail
@@ -227,9 +240,9 @@ jobs:
                 grep " node-v${version}-linux-x64.tar.xz\$" SHASUMS256.txt | sha256sum --check --strict -
               )
               tar -xJf "$node_dist/node-v${version}-linux-x64.tar.xz" -C /usr/local --strip-components=1
-              deb="$(find /in -maxdepth 2 -type f -name 'dsh-desktop-linux-*-unsigned.deb' | head -n1)"
-              test -n "$deb"
-              # Let apt resolve the package's Depends alternatives for this Debian release, then
+              deb="$DEB_PATH"
+              test -f "$deb"
+              # Let apt resolve the Depends alternatives for this Debian release, then
               # return to a clean system so the suite performs its own fresh install.
               apt-get install --yes --no-install-recommends "$deb"
               dpkg --purge dsh-desktop-linux
@@ -244,7 +257,7 @@ jobs:
               node /w/scripts/accept-debian.ts suite "${args[@]}"
             '
       - name: Report the skipped upgrade case
-        if: ${{ needs.prepare.outputs['old-deb'] == '' }}
+        if: ${{ needs.prepare.outputs['old-deb-name'] == '' }}
         run: |
           echo "::notice title=Upgrade and stale-process skipped::No previous release .deb was supplied. Provide old_deb_url/old_deb_sha256 (or old-deb-artifact-name) to cover the overwrite upgrade and the stale-process regression; this run does not claim those checks passed."
 
