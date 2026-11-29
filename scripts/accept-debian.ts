@@ -903,6 +903,75 @@ function readDebFacts(run: AcceptanceCommandRunner, deb: string): DebFacts {
 }
 
 /**
+ * Whether the installed payload ships the Host Node preload.
+ *
+ * The preload lives inside `resources/app.asar`, and only the payload's own Electron resolves that
+ * archive, so the payload answers the question for itself. A payload from before the preload
+ * existed reports `false` and its Host starts without it.
+ * @param run - Command runner executing in the environment under test.
+ * @param prefix - Installed install prefix.
+ * @param preload - Absolute payload path of `host-node-preload.mjs`.
+ * @returns True when the payload's Electron resolves that path.
+ */
+export function hasHostNodePreload(run: AcceptanceCommandRunner, prefix: string, preload: string): boolean {
+  const probe = run(join(prefix, DEBIAN_ACCEPTANCE.executableName), [
+    '-e', `process.exit(require('node:fs').existsSync(${JSON.stringify(preload)}) ? 0 : 1)`,
+  ], { env: { ELECTRON_RUN_AS_NODE: '1' }, timeoutMs: 60_000 })
+  return probe.status === 0
+}
+
+/**
+ * Build the argument list that starts a Host process from an installed payload.
+ *
+ * The payload runtime directory is passed explicitly: the Host resolves a missing argument beside its
+ * own runtime directory, which does not exist in every released layout. The preload argument is
+ * present only when the payload ships it.
+ * @param options - Executable, payload directories, fixture profile, and the preload when the payload ships one.
+ * @returns The argv to spawn, executable first.
+ */
+export function hostFixtureArguments(options: {
+  readonly executable: string
+  readonly archiveDsh: string
+  readonly primaryRuntime: string
+  readonly profile: string
+  readonly preload?: string | undefined
+}): string[] {
+  return [
+    options.executable,
+    '--expose-internals',
+    ...(options.preload === undefined ? [] : ['--import', pathToFileURL(options.preload).href]),
+    join(options.archiveDsh, 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'index.js'),
+    options.archiveDsh,
+    options.profile,
+    options.primaryRuntime,
+  ]
+}
+
+/** Observations that decide whether the fixture Host is running. */
+export interface FixtureProcessProbe {
+  /** Whether `/proc/<pid>` still exists. */
+  readonly exists: (pid: number) => boolean
+  /** `readlink /proc/<pid>/exe` output, or an empty string when unreadable. */
+  readonly executable: (pid: number) => string
+  /** `ps -o stat= -p <pid>` output, or an empty string when unreadable. */
+  readonly state: (pid: number) => string
+}
+
+function procProbe(run: AcceptanceCommandRunner): FixtureProcessProbe {
+  return {
+    exists: pid => existsSync(`/proc/${String(pid)}`),
+    executable: (pid) => {
+      const result = run('readlink', [`/proc/${String(pid)}/exe`])
+      return result.status === 0 ? result.stdout : ''
+    },
+    state: (pid) => {
+      const result = run('ps', ['-o', 'stat=', '-p', String(pid)])
+      return result.status === 0 ? result.stdout : ''
+    },
+  }
+}
+
+/**
  * Reproduce the overwrite-install root cause: a process started from the old payload keeps running
  * while `dpkg` replaces the files under it.
  * @param options - Both package paths and the home directory to seed.
@@ -928,16 +997,18 @@ export async function staleProcess(options: {
   seedFixtureProfile(profile)
   const prefix = DEBIAN_ACCEPTANCE.prefix
   const archiveDsh = join(prefix, 'resources', 'app.asar', 'dsh')
+  const preload = join(prefix, 'resources', 'app.asar', 'lib', 'host-node-preload.mjs')
   const oldAsar = fileIdentity(join(prefix, 'resources', 'app.asar'))
-  console.log(`accept-debian: installed ${before.version}; starting the fixture Host from the old payload`)
-  const child = spawn(join(prefix, DEBIAN_ACCEPTANCE.executableName), [
-    '--expose-internals',
-    '--import', pathToFileURL(join(prefix, 'resources', 'app.asar', 'lib', 'host-node-preload.mjs')).href,
-    join(archiveDsh, 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'index.js'),
+  const argv = hostFixtureArguments({
+    executable: join(prefix, DEBIAN_ACCEPTANCE.executableName),
     archiveDsh,
+    primaryRuntime: join(prefix, 'resources', 'runtime', 'primary-runtime'),
     profile,
-    '',
-  ], {
+    preload: hasHostNodePreload(run, prefix, preload) ? preload : undefined,
+  })
+  console.log(`accept-debian: installed ${before.version}; starting the fixture Host from the old payload`
+    + (argv.includes('--import') ? ' with its own Host preload' : ' without a Host preload because the payload ships none'))
+  const child = spawn(argv[0] ?? '', argv.slice(1), {
     cwd: profile,
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_HOME: join(options.home, '.dsh') },
@@ -953,7 +1024,7 @@ export async function staleProcess(options: {
   child.stderr?.on('data', (chunk: string) => { diagnostics.stderr = `${diagnostics.stderr}${chunk}`.slice(-4000) })
   child.on('exit', (code, signal) => { diagnostics.exitDescription = `退出 ${String(code)}（signal ${String(signal)}）` })
   try {
-    await waitForFixtureProcess(pid, run, () => diagnostics)
+    await waitForFixtureProcess(pid, run, () => diagnostics, { isReady: () => ready })
     installDeb(run, newDeb)
     const after = requireInstalled(run)
     if (after.version !== next.debianVersion) fail('INSTALL', `覆盖安装后版本是 ${after.version}，期望 ${next.debianVersion}`)
@@ -994,23 +1065,43 @@ export async function staleProcess(options: {
   }
 }
 
-async function waitForFixtureProcess(
+/**
+ * Wait until the fixture Host reports readiness from the installed payload, and fail when it exits first.
+ * @param pid - Fixture process id.
+ * @param run - Command runner for the default probe.
+ * @param diagnostics - Current exit description and captured stderr.
+ * @param options - Probe override, settle and deadline budgets, and the readiness check.
+ * @returns Resolves once the process runs the payload executable, reports ready, and survives the settle window.
+ */
+export async function waitForFixtureProcess(
   pid: number, run: AcceptanceCommandRunner, diagnostics: () => { readonly exitDescription: string; readonly stderr: string },
+  options: {
+    readonly probe?: FixtureProcessProbe
+    readonly settleMs?: number
+    readonly deadlineMs?: number
+    readonly isReady?: () => boolean
+  } = {},
 ): Promise<void> {
-  const deadline = Date.now() + 60_000
+  const probe = options.probe ?? procProbe(run)
+  const settleMs = options.settleMs ?? 3000
+  const deadline = Date.now() + (options.deadlineMs ?? 60_000)
+  let running = false
   while (Date.now() <= deadline) {
     const { exitDescription, stderr } = diagnostics()
     if (exitDescription !== '') {
       fail('STALE', `旧版本 fixture Host 在准备阶段${exitDescription}；无法继续根因回归。\n${stderr.trim()}`)
     }
-    if (!existsSync(`/proc/${String(pid)}`)) fail('STALE', '旧版本 fixture 进程在准备阶段退出；无法继续根因回归。')
-    const state = run('ps', ['-o', 'stat=', '-p', String(pid)])
-    if (state.status === 0 && state.stdout.trim().startsWith('Z')) {
+    if (!probe.exists(pid)) fail('STALE', '旧版本 fixture 进程在准备阶段退出；无法继续根因回归。')
+    if (probe.state(pid).trim().startsWith('Z')) {
       fail('STALE', `旧版本 fixture 进程在准备阶段成为僵尸进程；Host 无法在受测系统上运行。\n${diagnostics().stderr.trim()}`)
     }
-    const identity = run('readlink', [`/proc/${String(pid)}/exe`])
-    if (identity.status === 0 && identity.stdout.includes(DEBIAN_ACCEPTANCE.executableName)) {
-      await new Promise(done => setTimeout(done, 3000))
+    if (probe.executable(pid).includes(DEBIAN_ACCEPTANCE.executableName)) {
+      running = true
+      if (options.isReady !== undefined && !options.isReady()) {
+        await new Promise(done => setTimeout(done, 250))
+        continue
+      }
+      await new Promise(done => setTimeout(done, settleMs))
       if (diagnostics().exitDescription !== '') {
         fail('STALE', `旧版本 fixture Host 启动后立即${diagnostics().exitDescription}；无法证明旧代码会在覆盖安装后继续运行。\n${diagnostics().stderr.trim()}`)
       }
@@ -1018,7 +1109,9 @@ async function waitForFixtureProcess(
     }
     await new Promise(done => setTimeout(done, 500))
   }
-  fail('STALE', '旧版本 fixture 进程在 60 秒内没有进入运行状态')
+  fail('STALE', running
+    ? '旧版本 fixture Host 在 60 秒内没有报告 ready；无法确认它已完成启动。'
+    : '旧版本 fixture 进程在 60 秒内没有进入运行状态')
 }
 
 async function waitForExit(pid: number, timeoutMs: number): Promise<void> {

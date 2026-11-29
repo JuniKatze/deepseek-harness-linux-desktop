@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { acceptanceContentsProblems, acceptanceControlProblems, existingFileIdentity, FIXTURE_PROFILE_BUNDLES, sandboxShadowedPayload, seedFixtureProfile, collectProcessObservations, describeStaleProcesses, desktopEntryProblems, DEBIAN_ACCEPTANCE, extractPackage, fileProcessObservationReader, findStaleProcesses, lintianReport, parseLintianPolicy, parseRuntimeDescriptor, parseRuntimeFacts, runAcceptanceCommand, seedUserData, userDataProblems, verifyPackage, verifyPrimaryNode, versionOrderingProblems, type AcceptanceCommandRunner, type ProcessObservationReader } from '../scripts/accept-debian.ts'
+import { acceptanceContentsProblems, acceptanceControlProblems, existingFileIdentity, FIXTURE_PROFILE_BUNDLES, sandboxShadowedPayload, seedFixtureProfile, collectProcessObservations, describeStaleProcesses, desktopEntryProblems, DEBIAN_ACCEPTANCE, extractPackage, fileProcessObservationReader, findStaleProcesses, hasHostNodePreload, hostFixtureArguments, lintianReport, parseLintianPolicy, parseRuntimeDescriptor, parseRuntimeFacts, runAcceptanceCommand, seedUserData, userDataProblems, verifyPackage, verifyPrimaryNode, versionOrderingProblems, waitForFixtureProcess, type AcceptanceCommandRunner, type FixtureProcessProbe, type ProcessObservationReader } from '../scripts/accept-debian.ts'
 
 const POLICY = JSON.stringify({
   suppressedTags: [{ tag: 'dir-or-file-in-opt', reason: 'Electron resources live beside the executable.' }],
@@ -294,6 +294,91 @@ describe('Stale process detection', () => {
     expect(report).toContain('Host 协议 2')
     expect(report).toContain('不会结束任何用户进程')
     expect(report).not.toMatch(/pkill|killall|kill -9/u)
+  })
+})
+
+describe('Host fixture startup', () => {
+  const prefix = DEBIAN_ACCEPTANCE.prefix
+  const executable = join(prefix, DEBIAN_ACCEPTANCE.executableName)
+  const archiveDsh = join(prefix, 'resources', 'app.asar', 'dsh')
+  const preload = join(prefix, 'resources', 'app.asar', 'lib', 'host-node-preload.mjs')
+  const profile = '/root/.dsh/profiles/linux-desktop'
+  const entry = join(archiveDsh, 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'index.js')
+
+  const primaryRuntime = join(prefix, 'resources', 'runtime', 'primary-runtime')
+
+  it('imports the Host preload the payload ships', () => {
+    const argv = hostFixtureArguments({ executable, archiveDsh, primaryRuntime, profile, preload })
+    expect(argv).toEqual([executable, '--expose-internals', '--import', new URL(`file://${preload}`).href, entry, archiveDsh, profile, primaryRuntime])
+  })
+
+  it('starts a payload that ships no preload from the same entry point', () => {
+    const argv = hostFixtureArguments({ executable, archiveDsh, primaryRuntime, profile })
+    expect(argv).toEqual([executable, '--expose-internals', entry, archiveDsh, profile, primaryRuntime])
+    expect(argv).not.toContain('--import')
+  })
+
+  it('asks the payload itself whether it resolves the preload path', () => {
+    const calls: { command: string; args: readonly string[]; env: NodeJS.ProcessEnv | undefined }[] = []
+    const answering = (status: number): AcceptanceCommandRunner => (command, args, options) => {
+      calls.push({ command, args, env: options?.env })
+      return { status, stdout: '', stderr: '' }
+    }
+    expect(hasHostNodePreload(answering(0), prefix, preload)).toBe(true)
+    expect(calls[0]?.command).toBe(executable)
+    expect(calls[0]?.env).toMatchObject({ ELECTRON_RUN_AS_NODE: '1' })
+    expect(calls[0]?.args.join(' ')).toContain(`existsSync(${JSON.stringify(preload)})`)
+    expect(hasHostNodePreload(answering(1), prefix, preload)).toBe(false)
+  })
+})
+
+describe('Host fixture readiness', () => {
+  const executable = join(DEBIAN_ACCEPTANCE.prefix, DEBIAN_ACCEPTANCE.executableName)
+  const quiet = { exitDescription: '', stderr: '' }
+  const refuse: AcceptanceCommandRunner = () => {
+    throw new Error('the injected probe must answer instead of running a command')
+  }
+  const running: FixtureProcessProbe = { exists: () => true, executable: () => executable, state: () => 'Sl' }
+  const settle = { settleMs: 0 }
+
+  it('returns only once the payload executable is the running image', async () => {
+    let reads = 0
+    const probe: FixtureProcessProbe = { ...running, executable: () => (++reads >= 2 ? executable : '') }
+    await expect(waitForFixtureProcess(42, refuse, () => quiet, { ...settle, probe })).resolves.toBeUndefined()
+    expect(reads).toBeGreaterThanOrEqual(2)
+  })
+
+  it('fails when the fixture exits before it runs', async () => {
+    await expect(waitForFixtureProcess(42, refuse, () => ({ exitDescription: '退出 1（signal null）', stderr: 'ERR_MODULE_NOT_FOUND' }), { ...settle, probe: running }))
+      .rejects.toThrow(/在准备阶段退出 1（signal null）[\s\S]*ERR_MODULE_NOT_FOUND/u)
+  })
+
+  it('fails when the fixture process disappears', async () => {
+    await expect(waitForFixtureProcess(42, refuse, () => quiet, { ...settle, probe: { ...running, exists: () => false } }))
+      .rejects.toThrow(/fixture 进程在准备阶段退出/u)
+  })
+
+  it('fails when the fixture becomes a zombie', async () => {
+    await expect(waitForFixtureProcess(42, refuse, () => quiet, { ...settle, probe: { ...running, state: () => 'Z' } }))
+      .rejects.toThrow(/僵尸进程/u)
+  })
+
+  it('fails when no payload executable starts within the deadline', async () => {
+    await expect(waitForFixtureProcess(42, refuse, () => quiet, { ...settle, deadlineMs: 1, probe: { ...running, executable: () => '' } }))
+      .rejects.toThrow(/没有进入运行状态/u)
+  })
+
+  it('waits for the Host to report ready before returning', async () => {
+    let ready = false
+    const waiting = waitForFixtureProcess(42, refuse, () => quiet, { ...settle, probe: running, isReady: () => ready })
+    await new Promise(done => setTimeout(done, 300))
+    ready = true
+    await expect(waiting).resolves.toBeUndefined()
+  })
+
+  it('fails when a running Host never reports ready', async () => {
+    await expect(waitForFixtureProcess(42, refuse, () => quiet, { ...settle, deadlineMs: 1, probe: running, isReady: () => false }))
+      .rejects.toThrow(/没有报告 ready/u)
   })
 })
 
