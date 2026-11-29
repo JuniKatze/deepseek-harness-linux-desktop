@@ -29,7 +29,7 @@ const REPOSITORY = 'fixture/repo'
 const CREATED_AT = '2026-11-27T00:00:00.000Z'
 const DEB_NAME = `dsh-desktop-linux-${VERSION}-linux-amd64-unsigned.deb`
 const CONTROL_ORDER = ['Package', 'Version', 'License', 'Vendor', 'Architecture', 'Maintainer', 'Depends', 'Section', 'Priority', 'Homepage', 'Description']
-const DEFAULT_DEPENDS = 'libgtk-3-0 | libgtk-3-0t64, libnotify4 | libnotify4t64, libnss3, libxss1, libxtst6, xdg-utils, libatspi2.0-0 | libatspi2.0-0t64, libuuid1, libsecret-1-0, libasound2 | libasound2t64, libgbm1'
+const DEFAULT_DEPENDS = 'libgtk-3-0 | libgtk-3-0t64, libnotify4 | libnotify4t64, libnss3, libxss1, libxtst6, xdg-utils, libatspi2.0-0 | libatspi2.0-0t64, libuuid1, libsecret-1-0, libasound2 | libasound2t64, libgbm1, libatomic1'
 const REQUIRED_LIMITATIONS = [
   'The Debian payload is not signed at the dpkg level',
   'No in-app automatic updates',
@@ -387,6 +387,8 @@ describe('Debian metadata validation', () => {
     [{ Depends: DEFAULT_DEPENDS.replace('libasound2 | libasound2t64', 'libasound2') }, 'libasound2t64'],
     // The Debian acceptance container proved the app cannot start without the GBM backend.
     [{ Depends: DEFAULT_DEPENDS.replace(', libgbm1', '') }, 'libgbm1'],
+    // The official Node 26.13.1 binary links libatomic; a minimal Debian image has no other reason to install it.
+    [{ Depends: DEFAULT_DEPENDS.replace(', libatomic1', '') }, 'libatomic1'],
     [{ Maintainer: '' }, 'Maintainer'],
   ]
   it.each(metadataCases)('reports %j', (overrides, message) => {

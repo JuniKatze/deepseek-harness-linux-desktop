@@ -314,6 +314,8 @@ export function createElectronBuilderConfig(
         'libasound2 | libasound2t64',
         // Electron's GBM surface backend; the Debian acceptance container proved the app cannot start without it.
         'libgbm1',
+        // The official Node.js 26.13.1 Linux binary links libatomic; minimal Debian 12/13 images do not install it.
+        'libatomic1',
       ],
       recommends: ['bubblewrap', 'zenity | kdialog'],
     },

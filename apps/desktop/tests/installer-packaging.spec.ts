@@ -140,6 +140,8 @@ describe('installer preparation preserves application dependencies', () => {
     })
     // The Debian acceptance container cannot start the app without the GBM backend.
     expect(config.deb.depends).toContain('libgbm1')
+    // The official Node 26.13.1 binary links libatomic; minimal Debian images do not install it.
+    expect(config.deb.depends).toContain('libatomic1')
     expect(config.deb.depends).toContain('libasound2 | libasound2t64')
     const trayIcon = config.extraResources.find(resource => resource.to === 'tray.png')
     expect(trayIcon).toBeDefined()

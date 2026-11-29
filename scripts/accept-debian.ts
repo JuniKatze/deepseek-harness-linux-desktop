@@ -35,6 +35,7 @@ export const DEBIAN_ACCEPTANCE = {
   prefix: '/opt/DSH Linux Desktop',
   architecture: 'amd64',
   nodeArchitecture: 'x64',
+  primaryNodeVersion: '26.13.1',
   iconSizes: [16, 24, 32, 48, 64, 128, 256, 512, 1024],
   desktopFile: 'dsh-linux-desktop.desktop',
   userDataDirectory: 'DSH Linux Desktop',
@@ -716,11 +717,36 @@ export function extractPackage(deb: string, to: string, run: AcceptanceCommandRu
 }
 
 /**
- * Boot the installed Host and run the packaged PTC, plugin, and Office smoke against it.
+ * Execute the bundled primary Node and require the version its runtime actually reports.
+ * @param run - Command runner executing inside the installed environment.
+ * @param root - Installed or extracted install prefix.
+ * @param expectedVersion - Version the payload must report, without a leading `v`.
+ * @returns Nothing; a missing interpreter, startup failure, or different version fails as `SMOKE`.
+ */
+export function verifyPrimaryNode(
+  run: AcceptanceCommandRunner,
+  root: string,
+  expectedVersion: string = DEBIAN_ACCEPTANCE.primaryNodeVersion,
+): void {
+  const executable = join(root, 'resources', 'runtime', 'primary-runtime', 'dependencies', 'node', 'bin',
+    process.platform === 'win32' ? 'node.exe' : 'node')
+  if (!existsSync(executable)) fail('SMOKE', `primary Node 不存在：${executable}`)
+  const result = run(executable, ['-p', 'process.version'])
+  if (result.status !== 0) {
+    fail('SMOKE', `primary Node 无法启动（退出 ${String(result.status)}）：${result.stderr.trim() || result.stdout.trim()}`)
+  }
+  const actual = result.stdout.trim()
+  if (actual !== `v${expectedVersion}`) {
+    fail('SMOKE', `primary Node 报告的版本是 ${actual || '(空)'}，期望 v${expectedVersion}`)
+  }
+}
+
+/**
+ * Execute the bundled primary Node, then boot the installed Host and run the packaged PTC, plugin, and Office smoke.
  * @param prefix - Extracted or installed install prefix.
  * @param expectVersion - Version the caller expects, when known.
  * @param run - Command runner.
- * @returns Resolves after Host readiness, plugin installation, PTC evaluation, and Office conversion pass.
+ * @returns Resolves after the primary Node version, Host readiness, plugin installation, PTC evaluation, and Office conversion pass.
  */
 export async function smokeInstalled(
   prefix: string, expectVersion?: string, run: AcceptanceCommandRunner = runAcceptanceCommand,
@@ -730,6 +756,7 @@ export async function smokeInstalled(
   const archiveDsh = join(root, 'resources', 'app.asar', 'dsh')
   requireSandboxVisiblePayload(root)
   if (!existsSync(executable)) fail('SMOKE', `${root} 不是安装或解包后的应用目录`)
+  verifyPrimaryNode(run, root)
   const facts = readRuntimeFacts(run, executable, archiveDsh)
   if (expectVersion !== undefined && facts.version !== expectVersion) {
     fail('SMOKE', `安装的运行时版本是 ${facts.version}，期望 ${expectVersion}`)
@@ -1075,7 +1102,7 @@ function commandAvailable(run: AcceptanceCommandRunner, name: string): boolean {
 }
 
 /**
- * Run the Debian install suite in order: verify, fresh install, uninstall, upgrade, stale process.
+ * Run the Debian install suite in order: verify, fresh install with the primary Node version check, uninstall, upgrade, stale process.
  * @param options - New package, optional previous package, expected version, and the home to seed.
  * @returns Resolves after every executed stage passes; a missing previous package skips two stages loudly.
  */
@@ -1092,6 +1119,7 @@ export async function acceptanceSuite(options: {
   verifyPackage({ deb: options.deb, expectVersion: options.expectVersion, lintian: commandAvailable(run, 'lintian'), run })
   console.log('accept-debian: [2/6] fresh-install')
   await freshInstall({ deb: options.deb, home: options.home, expectVersion: options.expectVersion, smoke: false, run })
+  verifyPrimaryNode(run, DEBIAN_ACCEPTANCE.prefix)
   console.log('accept-debian: [3/6] uninstall --purge')
   uninstall({ deb: options.deb, purge: true, home: options.home, run })
   if (options.oldDeb === undefined) {

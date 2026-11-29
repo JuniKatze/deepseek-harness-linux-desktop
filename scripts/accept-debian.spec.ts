@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { acceptanceContentsProblems, acceptanceControlProblems, existingFileIdentity, FIXTURE_PROFILE_BUNDLES, sandboxShadowedPayload, seedFixtureProfile, collectProcessObservations, describeStaleProcesses, desktopEntryProblems, DEBIAN_ACCEPTANCE, extractPackage, fileProcessObservationReader, findStaleProcesses, lintianReport, parseLintianPolicy, parseRuntimeDescriptor, parseRuntimeFacts, seedUserData, userDataProblems, verifyPackage, versionOrderingProblems, type AcceptanceCommandRunner, type ProcessObservationReader } from '../scripts/accept-debian.ts'
+import { acceptanceContentsProblems, acceptanceControlProblems, existingFileIdentity, FIXTURE_PROFILE_BUNDLES, sandboxShadowedPayload, seedFixtureProfile, collectProcessObservations, describeStaleProcesses, desktopEntryProblems, DEBIAN_ACCEPTANCE, extractPackage, fileProcessObservationReader, findStaleProcesses, lintianReport, parseLintianPolicy, parseRuntimeDescriptor, parseRuntimeFacts, runAcceptanceCommand, seedUserData, userDataProblems, verifyPackage, verifyPrimaryNode, versionOrderingProblems, type AcceptanceCommandRunner, type ProcessObservationReader } from '../scripts/accept-debian.ts'
 
 const POLICY = JSON.stringify({
   suppressedTags: [{ tag: 'dir-or-file-in-opt', reason: 'Electron resources live beside the executable.' }],
@@ -35,7 +35,7 @@ const VALID_CONTROL = {
   Priority: 'optional',
   Description: 'Unofficial DeepSeek Harness desktop application for Debian Linux',
   Homepage: 'https://github.com/JuniKatze/deepseek-harness-linux-desktop',
-  Depends: 'libgtk-3-0 | libgtk-3-0t64, libnotify4 | libnotify4t64, libatspi2.0-0 | libatspi2.0-0t64, libasound2 | libasound2t64, libnss3, libgbm1',
+  Depends: 'libgtk-3-0 | libgtk-3-0t64, libnotify4 | libnotify4t64, libatspi2.0-0 | libatspi2.0-0t64, libasound2 | libasound2t64, libnss3, libgbm1, libatomic1',
 }
 
 function listing(paths: readonly string[]): string {
@@ -83,6 +83,49 @@ describe('Debian control acceptance', () => {
     const problems = acceptanceControlProblems(control({ ...VALID_CONTROL, Architecture: 'arm64', Depends: 'libgtk-3-0, libnotify4, libasound2' }))
     expect(problems).toContain('Architecture 必须为 amd64')
     expect(problems.join('\n')).toContain('Depends 缺少 libgtk-3-0 | libgtk-3-0t64 备选组')
+  })
+
+  it('rejects a missing primary-Node libatomic dependency', () => {
+    const problems = acceptanceControlProblems(control({ ...VALID_CONTROL, Depends: VALID_CONTROL.Depends.replace(', libatomic1', '') }))
+    expect(problems.join('\n')).toContain('Depends 缺少 libatomic1')
+  })
+})
+
+describe('Primary Node acceptance', () => {
+  function primaryRoot(): string {
+    const root = temporaryDirectory()
+    const executable = join(root, 'resources', 'runtime', 'primary-runtime', 'dependencies', 'node', 'bin', process.platform === 'win32' ? 'node.exe' : 'node')
+    mkdirSync(dirname(executable), { recursive: true })
+    writeFileSync(executable, '')
+    return root
+  }
+
+  it('executes the bundled Node and accepts its real process.version', () => {
+    const root = primaryRoot()
+    const calls: { command: string; args: readonly string[] }[] = []
+    const run: AcceptanceCommandRunner = (command, args) => {
+      calls.push({ command, args })
+      return { status: 0, stdout: 'v26.13.1\n', stderr: '' }
+    }
+    expect(() => { verifyPrimaryNode(run, root) }).not.toThrow()
+    expect(calls).toEqual([{
+      command: join(root, 'resources', 'runtime', 'primary-runtime', 'dependencies', 'node', 'bin', process.platform === 'win32' ? 'node.exe' : 'node'),
+      args: ['-p', 'process.version'],
+    }])
+  })
+
+  it('rejects another version and a startup failure', () => {
+    const root = primaryRoot()
+    expect(() => { verifyPrimaryNode(() => ({ status: 0, stdout: 'v24.22.3\n', stderr: '' }), root) }).toThrow(/期望 v26\.13\.1/)
+    expect(() => { verifyPrimaryNode(() => ({ status: 127, stdout: '', stderr: 'error while loading shared libraries: libatomic.so.1' }), root) }).toThrow(/libatomic\.so\.1/)
+  })
+
+  it.skipIf(process.platform === 'win32')('runs the real interpreter and reads process.version', () => {
+    const root = temporaryDirectory()
+    const executable = join(root, 'resources', 'runtime', 'primary-runtime', 'dependencies', 'node', 'bin', 'node')
+    mkdirSync(dirname(executable), { recursive: true })
+    symlinkSync(process.execPath, executable)
+    expect(() => { verifyPrimaryNode(runAcceptanceCommand, root, process.version.replace(/^v/u, '')) }).not.toThrow()
   })
 })
 

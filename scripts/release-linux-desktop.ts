@@ -23,8 +23,8 @@ const REQUIRED_DEPENDS: readonly (readonly [string, string])[] = [
   ['libatspi2.0-0', 'libatspi2.0-0t64'],
   ['libasound2', 'libasound2t64'],
 ]
-// Libraries with one package name on both Debian releases this fork supports.
-const REQUIRED_SINGLE_DEPENDS: readonly string[] = ['libgbm1']
+// Single-name dependencies on both supported Debian releases: Electron's GBM backend and the bundled Node's libatomic.
+const REQUIRED_SINGLE_DEPENDS: readonly string[] = ['libgbm1', 'libatomic1']
 const REQUIRED_STAGES = ['linux-package', 'runtime:smoke', 'smoke-packaged-runtime'] as const
 const RELEASE_SUITE_FILES = ['SHA256SUMS', 'build-record.json', 'release-notes.md', 'THIRD_PARTY_NOTICES.md'] as const
 const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/
