@@ -142,6 +142,8 @@ describe('installer preparation preserves application dependencies', () => {
     expect(config.deb.depends).toContain('libgbm1')
     // The official Node 26.13.1 binary links libatomic; minimal Debian images do not install it.
     expect(config.deb.depends).toContain('libatomic1')
+    // The packaged Landlock fallback must be a real executable beside app.asar, not an archive entry.
+    expect(config.asarUnpack).toContain('**/node_modules/@deepseek-ai/node-addon-system-*/bin/landlock-run')
     expect(config.deb.depends).toContain('libasound2 | libasound2t64')
     const trayIcon = config.extraResources.find(resource => resource.to === 'tray.png')
     expect(trayIcon).toBeDefined()

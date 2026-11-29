@@ -52,6 +52,23 @@ assert.ok(
   `fallback must point at the platform package layout: ${fallback}`,
 );
 
+// --- launcherPath: Electron maps an app.asar launcher to app.asar.unpacked ---
+const electronDescriptor = Object.getOwnPropertyDescriptor(process.versions, 'electron');
+Reflect.defineProperty(process.versions, 'electron', { configurable: true, value: '44.0.0' });
+try {
+  assert.equal(
+    launcherPath(() => path.join('/fake-install/app.asar/dsh/node_modules', platformPackage, 'package.json')),
+    path.join('/fake-install/app.asar.unpacked/dsh/node_modules', platformPackage, 'bin', LAUNCHER_BIN),
+  );
+  assert.equal(
+    launcherPath(() => path.join('/fake-install', platformPackage, 'package.json')),
+    path.join('/fake-install', platformPackage, 'bin', LAUNCHER_BIN),
+  );
+} finally {
+  if (electronDescriptor === undefined) delete process.versions.electron;
+  else Reflect.defineProperty(process.versions, 'electron', electronDescriptor);
+}
+
 // --- launcherPath: default resolution agrees with this workspace's layout ---
 const defaultPath = launcherPath();
 assert.ok(path.isAbsolute(defaultPath));
