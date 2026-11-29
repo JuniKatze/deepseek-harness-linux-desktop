@@ -1,7 +1,8 @@
-# Manual Debian 12/13 acceptance for one published or candidate `.deb`: metadata, payload,
+# Manual or release-called Debian 12/13 acceptance for one published or candidate `.deb`: metadata, payload,
 # copyright, lintian, `~` ordering, fresh install, overwrite upgrade, uninstall data retention,
-# and the stale-process root cause. No job installs anything on the runner host; every install
-# happens inside a disposable `debian:12` or `debian:13` container.
+# and the stale-process root cause. The application package is installed only inside a disposable
+# `debian:12` or `debian:13` container; the verify job installs runner libraries and boots the
+# extracted payload.
 #
 # The `stale-process` case needs the previous release's `.deb`. Without it those steps report a
 # skipped notice in the run summary and never report a pass.
@@ -152,9 +153,10 @@ jobs:
       - name: Install lintian and the packaged runtime's system libraries
         run: |
           sudo apt-get update
+          # bubblewrap backs the packaged PTC smoke; libatomic1 backs the bundled Node 26.13.1.
           sudo apt-get install --yes --no-install-recommends lintian \
             libgtk-3-0t64 libnotify4t64 libnss3 libxss1 libxtst6 xdg-utils \
-            libatspi2.0-0t64 libuuid1 libsecret-1-0 libasound2t64 libgbm1
+            libatspi2.0-0t64 libuuid1 libsecret-1-0 libasound2t64 libgbm1 bubblewrap libatomic1
       - name: Verify metadata, payload, copyright, ordering, and lintian
         env:
           DEB: ${{ needs.prepare.outputs.deb }}

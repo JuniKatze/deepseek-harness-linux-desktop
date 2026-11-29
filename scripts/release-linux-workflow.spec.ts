@@ -28,6 +28,7 @@ interface Step {
 }
 
 function stepsOf(jobDefinition: Record<string, unknown>): Step[] {
+  if (typeof jobDefinition.uses === 'string') return []
   if (!Array.isArray(jobDefinition.steps)) throw new TypeError(`${workflowPath} jobs must define steps`)
   return jobDefinition.steps.map((value, index) => {
     if (!isRecord(value)) throw new TypeError(`${workflowPath} steps must be objects`)
@@ -114,7 +115,7 @@ describe('release workflow contract', () => {
     expect(workflow.permissions).toEqual({ contents: 'read' })
     expect(workflow.concurrency).toEqual({ group: 'release-linux-desktop', 'cancel-in-progress': false })
     expect(workflow.env).toMatchObject({ COMMUNITY_NODE_VERSION: '26.13.1' })
-    expect(Object.keys(workflow.jobs as Record<string, unknown>).sort()).toEqual(['build', 'publish', 'verify'])
+    expect(Object.keys(workflow.jobs as Record<string, unknown>).sort()).toEqual(['build', 'debian-acceptance', 'publish', 'verify'])
   })
 
   it('keeps the tag trigger disabled until the Environment exists', () => {
@@ -140,7 +141,24 @@ describe('release workflow contract', () => {
       prerelease: '${{ steps.meta.outputs.prerelease }}',
     })
     expect(releaseWorkflow.job('verify').needs).toBe('build')
-    expect(publish.needs).toEqual(['build', 'verify'])
+    expect(publish.needs).toEqual(['build', 'verify', 'debian-acceptance'])
+  })
+
+  it('runs the reusable Debian 12/13 matrix on the release artifact before publishing', () => {
+    const matrix = releaseWorkflow.job('debian-acceptance')
+    expect(matrix.uses).toBe('./.github/workflows/accept-debian.yml')
+    expect(matrix.needs).toBe('build')
+    expect(matrix.with).toEqual({
+      version: '${{ needs.build.outputs.version }}',
+      'deb-artifact-name': 'linux-desktop-release-${{ needs.build.outputs.version }}',
+    })
+    expect(matrix['runs-on']).toBeUndefined()
+    expect(matrix.steps).toBeUndefined()
+    const uploads = stepsOf(releaseWorkflow.job('build'))
+      .filter(step => step.uses === 'actions/upload-artifact@v7.0.1')
+      .map(step => step.with.name)
+    expect(uploads).toContain('linux-desktop-release-${{ steps.meta.outputs.version }}')
+    expect(releaseWorkflow.job('publish').needs).toEqual(['build', 'verify', 'debian-acceptance'])
   })
 
   it('builds with the pinned toolchain and the existing community gates', () => {

@@ -1,7 +1,9 @@
 # The only release path for the community Debian desktop package. Manual
 # dispatch builds and verifies by default; signing and publication run only with
 # publish=true, the exact confirmation string, and the desktop-release
-# Environment. The publish job checks out no repository code and runs no pnpm,
+# Environment. The build artifact also feeds the reusable Debian 12/13
+# acceptance matrix; publish waits for both that matrix and re-verification.
+# The publish job checks out no repository code and runs no pnpm,
 # Node, or repository script: only GitHub-owned actions, sha256sum, gpg, git,
 # and gh touch the signing key.
 #
@@ -163,9 +165,17 @@ jobs:
           RELEASE_VERSION: ${{ needs.build.outputs.version }}
         run: pnpm exec tsx scripts/release-linux-desktop.ts verify-suite --version "$RELEASE_VERSION" --dir "$RUNNER_TEMP/release"
 
+  debian-acceptance:
+    name: Debian 12/13 acceptance
+    needs: build
+    uses: ./.github/workflows/accept-debian.yml
+    with:
+      version: ${{ needs.build.outputs.version }}
+      deb-artifact-name: linux-desktop-release-${{ needs.build.outputs.version }}
+
   publish:
     name: sign and publish release
-    needs: [build, verify]
+    needs: [build, verify, debian-acceptance]
     if: inputs.publish
     environment: desktop-release
     runs-on: ubuntu-24.04

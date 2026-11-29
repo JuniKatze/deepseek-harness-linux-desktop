@@ -16,6 +16,38 @@ describe('Debian acceptance workflow', () => {
     expect(triggers.pull_request).toBeUndefined()
   })
 
+  it('accepts the release artifact through the reusable entry', () => {
+    const triggers = acceptanceWorkflow.load().on
+    if (!isRecord(triggers) || !isRecord(triggers.workflow_call) || !isRecord(triggers.workflow_call.inputs)) {
+      throw new TypeError('accept-debian must define workflow_call inputs')
+    }
+    const inputs = triggers.workflow_call.inputs
+    expect(inputs.version).toMatchObject({ required: true })
+    expect(inputs['deb-artifact-name']).toMatchObject({ required: true })
+    expect(inputs['old-deb-artifact-name']).toMatchObject({ default: '' })
+  })
+
+  it('downloads the caller run artifact by the requested name', () => {
+    const jobs = acceptanceWorkflow.load().jobs
+    if (!isRecord(jobs) || !isRecord(jobs.prepare)) throw new TypeError('accept-debian must define the prepare job')
+    const download = stepsOf(jobs.prepare).find(step =>
+      step.uses === 'actions/download-artifact@v8.0.1' && String(step.if).includes('workflow_call'))
+    expect(download?.with).toEqual({
+      name: "${{ inputs['deb-artifact-name'] }}",
+      path: '${{ runner.temp }}/incoming',
+    })
+  })
+
+  it('installs bubblewrap and libatomic1 for the packaged smoke and primary Node', () => {
+    const jobs = acceptanceWorkflow.load().jobs
+    if (!isRecord(jobs) || !isRecord(jobs.verify)) throw new TypeError('accept-debian must define the verify job')
+    const install = stepsOf(jobs.verify).find(step =>
+      typeof step.name === 'string' && step.name.includes('packaged runtime'))
+    expect(install).toBeDefined()
+    expect(String(install?.run)).toContain('bubblewrap')
+    expect(String(install?.run)).toContain('libatomic1')
+  })
+
   it('keeps read-only repository permissions and a pinned manual concurrency group', () => {
     const workflow = acceptanceWorkflow.load()
     expect(workflow.permissions).toEqual({ contents: 'read' })
